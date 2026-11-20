@@ -1,0 +1,45 @@
+services:
+    CaptainPbx\CaptainCore\Ops\SystemAgent:
+        alias: CaptainPbx\CaptainCore\Ops\NullSystemAgent
+    CaptainPbx\CaptainCore\Ops\IntrusionBan:
+        alias: CaptainPbx\CaptainCore\Ops\NullIntrusionBan
+    CaptainPbx\CaptainCore\Geoip\GeoIpLookup:
+        alias: CaptainPbx\CaptainCore\Geoip\NullGeoIpLookup
+    # Prefer the real directory in tests when the apitokens module is present.
+    CaptainPbx\CaptainCore\Security\ApiToken\ApiTokenDirectory:
+        alias: CaptainPbx\Modules\ApiTokens\Service\DatabaseApiTokenDirectory
+    CaptainPbx\CaptainCore\Jobs\JobQueue:
+        alias: CaptainPbx\CaptainCore\Jobs\MemoryJobQueue
+
+    # Tests: no live Asterisk/Redis Streams - MemoryAmiEventBus + FakeAmi.
+    CaptainPbx\CaptainCore\Asterisk\AmiClient:
+        alias: CaptainPbx\CaptainCore\Asterisk\FakeAmiClient
+    CaptainPbx\CaptainCore\Asterisk\AmiConnectionConfig:
+        alias: CaptainPbx\CaptainCore\Asterisk\NullAmiConnectionConfig
+    CaptainPbx\CaptainCore\Events\AmiEventBus:
+        alias: CaptainPbx\CaptainCore\Events\MemoryAmiEventBus
+    CaptainPbx\CaptainCore\Events\AmiEventSource:
+        alias: CaptainPbx\CaptainCore\Events\InMemoryAmiEventSource
+
+    CaptainPbx\CaptainCore\Presence\PresenceBus:
+        alias: CaptainPbx\CaptainCore\Presence\MemoryPresenceBus
+    CaptainPbx\CaptainCore\Queue\QueueLiveState:
+        alias: CaptainPbx\Modules\Queues\Live\MemoryQueueLiveState
+    CaptainPbx\CaptainCore\Presence\MemoryPresenceBus:
+        public: true
+    CaptainPbx\CaptainCore\Cache\SharedStore:
+        alias: CaptainPbx\CaptainCore\Cache\MemorySharedStore
+    CaptainPbx\CaptainCore\Cache\MemorySharedStore:
+        public: true
+    CaptainPbx\CaptainCore\Presence\PresenceTelephony:
+        alias: CaptainPbx\CaptainCore\Presence\AmiPresenceTelephony
+    CaptainPbx\CaptainCore\Presence\NullPresenceTelephony:
+        public: true
+    CaptainPbx\CaptainCore\Presence\NullPresenceBlfMirror:
+        public: true
+    CaptainPbx\CaptainCore\Asterisk\FakeAmiClient:
+        public: true
+    CaptainPbx\CaptainCore\Media\SpeechSynthesizer:
+        alias: CaptainPbx\CaptainCore\Media\FakeSpeechSynthesizer
+    CaptainPbx\CaptainCore\Media\FakeSpeechSynthesizer:
+        public: true

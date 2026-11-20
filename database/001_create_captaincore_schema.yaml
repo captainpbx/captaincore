@@ -1,0 +1,46 @@
+# Fresh-install Captain Core platform schema (no legacy upgrade steps).
+module: framework
+version: "001"
+name: create_captaincore_schema
+tables:
+  cel_ingest_checkpoint:
+    kind: SYSTEM
+    columns:
+      source: { type: string, length: 64 }
+      last_ingested_id: { type: integer }
+      lag_seconds: { type: integer }
+    unique:
+      - [source]
+
+  framework_modules:
+    kind: SYSTEM
+    columns:
+      module_id: { type: string, length: 64 }
+      status: { type: string, length: 32 }
+      package_version: { type: string, length: 64 }
+    unique:
+      - [module_id]
+    indexes:
+      - [status]
+
+  captaincore_notifications:
+    kind: SYSTEM
+    columns:
+      recipient_user_id: { type: ulid, nullable: true }
+      subject_tenant_id: { type: ulid, nullable: true }
+      severity: { type: string, length: 16 }
+      category: { type: string, length: 64 }
+      title: { type: string, length: 200 }
+      body: { type: text }
+      source_module: { type: string, length: 64, nullable: true }
+      dedupe_key: { type: string, length: 190, nullable: true }
+      read_at: { type: datetime, nullable: true }
+      dismissed_at: { type: datetime, nullable: true }
+      email_sent_at: { type: datetime, nullable: true }
+      meta_json: { type: json, nullable: true }
+    indexes:
+      - [recipient_user_id, read_at]
+      - [severity]
+      - [created_at]
+      - [dedupe_key]
+      - [subject_tenant_id]

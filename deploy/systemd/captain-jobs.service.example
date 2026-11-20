@@ -1,0 +1,26 @@
+[Unit]
+Description=CaptainPBX BullMQ job worker
+Documentation=https://github.com/captainpbx/captainpbx-distro
+After=network.target redis-server.service
+Wants=redis-server.service
+
+[Service]
+Type=simple
+User=captain
+Group=captain
+WorkingDirectory=/opt/captainpbx/jobs-worker
+EnvironmentFile=-/etc/captainpbx/captain.env
+Environment=REDIS_URL=redis://127.0.0.1:6379
+Environment=CAPTAINCORE_JOB_CONCURRENCY=4
+Environment=CAPTAINCORE_JOB_PER_TENANT=3
+Environment=CAPTAINCORE_JOB_LOCK_MS=660000
+Environment=CAPTAIN_BIN=/opt/captainpbx/bin/captain
+Environment=CAPTAIN_MODULES_DIR=/opt/captainpbx/modules
+Environment=CAPTAINCORE_ROOT=/opt/captainpbx
+ExecStart=/usr/bin/node /opt/captainpbx/jobs-worker/worker.js
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

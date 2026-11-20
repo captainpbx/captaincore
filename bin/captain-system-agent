@@ -1,0 +1,3528 @@
+#!/usr/bin/env python3
+"""CaptainPBX system agent — one root process, allowlisted OS verbs.
+
+PHP-FPM (user captain) never sudo. It writes desired state under
+/var/lib/captainpbx/ and sends a JSON request on the Unix socket. This process
+checks SO_PEERCRED (uid captain or root), runs the verb, and replies {ok, message|error}.
+
+Architecture: https://github.com/captainpbx/captainpbx-distro/blob/master/architecture.md
+Firewall design: https://github.com/captainpbx/captainpbx-distro/blob/master/shield.md
+"""
+from __future__ import annotations
+
+import grp
+import hashlib
+import ipaddress
+import json
+import os
+import pwd
+import re
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import tarfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+
+SOCKET_PATH = os.environ.get("CAPTAIN_SYSTEM_AGENT_SOCKET", "/run/captainpbx/system-agent.sock")
+DRY_RUN = os.environ.get("CAPTAIN_AGENT_DRY_RUN", "") == "1"
+ALLOWED_USERS = {"captain", "root"}
+ZONE_RE = re.compile(r"^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$")
+CIDR_RE = re.compile(
+    r"^(?:(?:\d{1,3}\.){3}\d{1,3})(?:/(?:3[0-2]|[12]?\d))?$"
+    r"|(?:[0-9a-fA-F:]+)(?:/(?:12[0-8]|1[01]\d|[1-9]?\d))?$"
+)
+FQDN_RE = re.compile(
+    r"^(?=.{1,253}$)(?!-)[A-Za-z0-9-]{1,63}(?<!-)(?:\.(?!-)[A-Za-z0-9-]{1,63}(?<!-))+$"
+)
+SO_PEERCRED = 17  # Linux
+FW = os.environ.get("CAPTAIN_FW", "/opt/captainpbx/bin/captain-fw")
+CAPTAINSHIELD_DESIRED = Path("/var/lib/captainpbx/captainshield/desired")
+CAPTAINSHIELD_LIVE = Path("/etc/captainpbx/firewall")
+RESOLVED_DIR = Path("/var/lib/captainpbx/captainshield/resolved")
+GEO_PACKS = Path("/var/lib/captainpbx/captainshield/geo/packs")
+_DATA_ROOT = Path(os.environ.get("CAPTAIN_DATADIR", "/var/lib/captainpbx"))
+GEOIP_DIR = Path(os.environ.get("CAPTAIN_GEOIP_DIR", str(_DATA_ROOT / "geoip")))
+GEOIP_DOWNLOAD_BASE = "https://download.db-ip.com/free/"
+GEOIP_SLUGS = (
+    "dbip-city-lite",
+    "dbip-asn-lite",
+    "dbip-country-lite",
+)
+GEOIP_REQUIRED = ("dbip-city-lite.mmdb", "dbip-asn-lite.mmdb")
+THREAT_KEY = Path("/var/lib/captainpbx/captainshield/secrets/apiban.key")
+SYSTEM_DESIRED = Path(os.environ.get("CAPTAIN_SYSTEM_DESIRED", "/var/lib/captainpbx/system/desired"))
+CERTS_ROOT = Path(os.environ.get("CAPTAIN_CERTS_ROOT", "/var/lib/captainpbx/certs"))
+SSL_LIVE_DIR = Path(os.environ.get("CAPTAIN_SSL_LIVE", "/etc/ssl/captainpbx"))
+ACME_WEBROOT = Path(os.environ.get("CAPTAIN_ACME_WEBROOT", str(CERTS_ROOT / "acme-www")))
+ACME_BIN = Path(os.environ.get("CAPTAIN_ACME_BIN", "/opt/captainpbx/bin/captain-acme"))
+ZONEINFO = Path("/usr/share/zoneinfo")
+MAX_BYTES = 65536
+ULID_RE = re.compile(r"^[0-9A-HJKMNP-TV-Z]{26}$")
+ACME_DIRECTORY_PRESETS = {
+    "letsencrypt": "https://acme-v02.api.letsencrypt.org/directory",
+    "letsencrypt-staging": "https://acme-staging-v02.api.letsencrypt.org/directory",
+}
+VERBS = {
+    "ping",
+    "timezone.set",
+    "firewall.apply",
+    "firewall.inspect",
+    "firewall.allow",
+    "firewall.revoke",
+    "firewall.ban",
+    "firewall.unban",
+    "firewall.panic-open",
+    "geo.refresh",
+    "geoip.status",
+    "geoip.install",
+    "threat.key.set",
+    "threat.refresh",
+    "fqdn.refresh",
+    "ids.poll",
+    "service.start",
+    "service.stop",
+    "service.restart",
+    "service.reload",
+    "network.status",
+    "network.apply",
+    "hostname.set",
+    "logs.tail",
+    "logs.download",
+    "certs.selfsigned.ensure",
+    "certs.selfsigned.regenerate",
+    "certs.import",
+    "certs.deploy",
+    "certs.inspect",
+    "certs.acme.issue",
+    "certs.acme.renew",
+    "certs.nginx.acme_webroot",
+    "media.convert",
+    "voicemail.greeting.publish",
+    "voicemail.greeting.delete",
+    "mail.relay",
+    "apt.status",
+    "apt.check",
+    "apt.apply",
+    "module.channel.fetch",
+    "module.package.download",
+    "module.package.apply",
+    "module.package.rollback",
+}
+
+# Mirror Captain Core StackLogCatalog (keep in sync with PHP).
+LOG_SOURCES = {
+    "web": (
+        ["nginx", "php8.4-fpm"],
+        [
+            "/var/log/nginx/error.log",
+            "/var/log/nginx/access.log",
+            "/var/log/captainpbx/php-fpm.log",
+            "/var/log/captainpbx/app.log",
+            "/opt/captainpbx/var/log/captainpbx-app.log",
+        ],
+    ),
+    "auth": (
+        ["nginx", "php8.4-fpm"],
+        [
+            "/var/log/nginx/access.log",
+            "/var/log/nginx/error.log",
+            "/var/log/captainpbx/php-fpm.log",
+            "/var/log/captainpbx/app.log",
+        ],
+    ),
+    "jobs": (["captain-jobs", "captain-scheduler.timer", "captain-scheduler"], ["/var/log/captainpbx/app.log"]),
+    "events": (["captain-events"], ["/var/log/captainpbx/app.log"]),
+    "db": (["mariadb"], ["/var/log/mysql/error.log", "/var/log/mysql/mariadb.log"]),
+    "voice": (["asterisk"], ["/var/log/asterisk/messages", "/var/log/asterisk/full"]),
+    "redis": (["redis-server"], ["/var/log/redis/redis-server.log"]),
+    "mail": (["postfix"], ["/var/log/mail.log", "/var/log/mail.err"]),
+    "agent": (["captain-system-agent"], ["/var/log/captainpbx/app.log"]),
+    "all": (
+        [
+            "nginx",
+            "php8.4-fpm",
+            "captain-jobs",
+            "captain-scheduler.timer",
+            "captain-events",
+            "captain-system-agent",
+            "captain-app-init",
+            "asterisk",
+            "mariadb",
+            "redis-server",
+            "postfix",
+        ],
+        [
+            "/var/log/nginx/error.log",
+            "/var/log/nginx/access.log",
+            "/var/log/asterisk/messages",
+            "/var/log/asterisk/full",
+            "/var/log/captainpbx/app.log",
+            "/var/log/captainpbx-setup.log",
+            "/var/log/mail.log",
+        ],
+    ),
+}
+SERVICE_UNITS = frozenset(
+    {
+        "nginx",
+        "php8.4-fpm",
+        "captain-jobs",
+        "captain-scheduler.timer",
+        "captain-scheduler",
+        "captain-events",
+        "captain-system-agent",
+        "asterisk",
+        "mariadb",
+        "redis-server",
+        "postfix",
+    }
+)
+APIBAN_KEY_RE = re.compile(r"^[A-Za-z0-9_-]{8,128}$")
+IFACE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9._-]{0,14}$")
+HOSTNAME_RE = re.compile(
+    r"^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+    r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$"
+)
+VIRTUAL_IFACE_PREFIXES = (
+    "docker",
+    "veth",
+    "virbr",
+    "br-",
+    "tun",
+    "tap",
+    "wg",
+    "dummy",
+    "sit",
+    "cni",
+    "flannel",
+    "cali",
+)
+NETWORK_INTERFACES = Path(os.environ.get("CAPTAIN_NETWORK_INTERFACES", "/etc/network/interfaces.d/captainpbx"))
+NETWORK_RESOLV = Path(os.environ.get("CAPTAIN_NETWORK_RESOLV", "/etc/resolv.conf"))
+NETWORK_HOSTS = Path(os.environ.get("CAPTAIN_NETWORK_HOSTS", "/etc/hosts"))
+NETWORK_BASE = Path(os.environ.get("CAPTAIN_NETWORK_BASE", "/etc/network/interfaces"))
+NETWORK_BASE_BODY = (
+    "# CaptainPBX network — loopback only. Per-NIC stanzas are generated in\n"
+    "# /etc/network/interfaces.d/captainpbx by Captain Bridge / firstboot.\n"
+    "auto lo\n"
+    "iface lo inet loopback\n"
+    "\n"
+    "source-directory /etc/network/interfaces.d\n"
+)
+DHCPCD_CONF = Path(os.environ.get("CAPTAIN_DHCPCD_CONF", "/etc/dhcpcd.conf"))
+DHCPCD_MARK_BEGIN = "# BEGIN CAPTAINPBX"
+DHCPCD_MARK_END = "# END CAPTAINPBX"
+DHCPCD_BINS = ("/usr/sbin/dhcpcd", "/sbin/dhcpcd")
+DHCLIENT_BINS = ("/usr/sbin/dhclient", "/sbin/dhclient")
+
+
+def log(msg: str) -> None:
+    print(f"[captain-system-agent] {msg}", file=sys.stderr, flush=True)
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def extra_allowed_uids() -> set[int]:
+    raw = os.environ.get("CAPTAIN_AGENT_ALLOW_UID", "")
+    out: set[int] = set()
+    for part in raw.split(","):
+        part = part.strip()
+        if part.isdigit():
+            out.add(int(part))
+    if DRY_RUN:
+        out.add(os.geteuid())
+    return out
+
+
+def peer_cred(conn: socket.socket) -> tuple[int, int, int]:
+    packed = conn.getsockopt(socket.SOL_SOCKET, SO_PEERCRED, struct.calcsize("3i"))
+    pid, uid, gid = struct.unpack("3i", packed)
+    return pid, uid, gid
+
+
+def uid_allowed(uid: int) -> bool:
+    if uid == 0:
+        return True
+    if uid in extra_allowed_uids():
+        return True
+    try:
+        name = pwd.getpwuid(uid).pw_name
+    except KeyError:
+        return False
+    return name in ALLOWED_USERS
+
+
+def run(argv: list[str], timeout: int = 20) -> tuple[int, str]:
+    if DRY_RUN:
+        return 0, "dry-run " + " ".join(argv)
+    try:
+        proc = subprocess.run(
+            argv,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except FileNotFoundError as exc:
+        return 127, str(exc)
+    except subprocess.TimeoutExpired as exc:
+        out = combine_run_output(exc.stdout, exc.stderr)
+        return 124, ("timeout\n" + out) if out else "timeout"
+    return proc.returncode, combine_run_output(proc.stdout, proc.stderr)
+
+
+def _coerce_run_chunk(chunk: str | bytes | None) -> str:
+    # TimeoutExpired can expose bytes even when subprocess.run(..., text=True).
+    if chunk is None:
+        return ""
+    if isinstance(chunk, bytes):
+        return chunk.decode("utf-8", errors="replace").strip()
+    return str(chunk).strip()
+
+
+def combine_run_output(stdout: str | bytes | None, stderr: str | bytes | None) -> str:
+    return "\n".join(
+        part for part in (_coerce_run_chunk(stdout), _coerce_run_chunk(stderr)) if part
+    )
+
+
+def parse_fw_kv(text: str) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if "=" not in line:
+            continue
+        key, _, val = line.partition("=")
+        if not (key.startswith("sip_") or key.startswith("geo_")):
+            continue
+        out[key] = val.strip()
+    return out
+
+
+def sip_check_payload(req_id: str, extra_message: str = "") -> dict:
+    code, out = run([FW, "sip-check"], timeout=15)
+    parsed = parse_fw_kv(out)
+    chain = parsed.get("sip_chain") or "unknown"
+    allow = parsed.get("sip_allow_accept") or "no"
+    try:
+        drop_packets = int(parsed.get("sip_drop_packets") or 0)
+    except ValueError:
+        drop_packets = 0
+    ok = code == 0 and chain == "ok"
+    message = "\n".join(part for part in (extra_message.strip(), (out or "").strip()) if part)
+    geo_load = parsed.get("geo_load") or "off"
+    geo_message = parsed.get("geo_load_message") or ""
+    log(
+        f"sip-check sip_chain={chain} sip_allow_accept={allow} "
+        f"sip_drop_packets={drop_packets} geo_load={geo_load}"
+    )
+    payload = {
+        "id": req_id,
+        "ok": ok,
+        "message": message or "sip-check",
+        "sip_chain": chain,
+        "sip_allow_accept": allow,
+        "sip_drop_packets": drop_packets,
+        "geo_load": geo_load,
+        "geo_load_message": geo_message,
+    }
+    if not ok:
+        payload["error"] = (
+            f"SIP firewall is not allowing listed phones "
+            f"(sip_chain={chain}, drop_packets={drop_packets}). "
+            "See journalctl -t captain-fw"
+        )
+    return payload
+
+
+def run_stdout(
+    argv: list[str], timeout: int = 90, env: dict[str, str] | None = None
+) -> tuple[int, str, str]:
+    """Return (code, stdout, stderr). Used when apt writes the plan to stdout."""
+    if DRY_RUN:
+        return 0, "dry-run " + " ".join(argv), ""
+    try:
+        proc = subprocess.run(
+            argv,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+            env=env,
+        )
+    except FileNotFoundError as exc:
+        return 127, "", str(exc)
+    except subprocess.TimeoutExpired:
+        return 124, "", "timeout"
+    return proc.returncode, proc.stdout or "", proc.stderr or ""
+
+
+def http_get(url: str, timeout: int = 30) -> tuple[int, str]:
+    if DRY_RUN:
+        return 0, ""
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "captain-system-agent/1"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return 0, resp.read().decode("utf-8", "replace")
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        return 1, str(exc)
+
+
+def http_get_bytes(url: str, timeout: int = 300) -> tuple[int, bytes | str]:
+    """Download binary body. Returns (0, bytes) or (1, error_string)."""
+    if DRY_RUN:
+        return 0, b""
+    try:
+        req = urllib.request.Request(
+            url,
+            headers={"User-Agent": "captain-system-agent/1 (GeoIP; CC-BY https://db-ip.com)"},
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return 0, resp.read()
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        return 1, str(exc)
+
+
+def geoip_file_info(path: Path) -> dict | None:
+    if not path.is_file():
+        return None
+    st = path.stat()
+    return {
+        "name": path.name,
+        "path": str(path),
+        "size": st.st_size,
+        "mtime": datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat(),
+        "present": True,
+    }
+
+
+def geoip_status() -> dict:
+    """Local MMDB inventory only — no network."""
+    files: dict[str, dict] = {}
+    for slug in GEOIP_SLUGS:
+        name = f"{slug}.mmdb"
+        info = geoip_file_info(GEOIP_DIR / name)
+        files[name] = info if info is not None else {
+            "name": name,
+            "path": str(GEOIP_DIR / name),
+            "size": 0,
+            "mtime": None,
+            "present": False,
+        }
+    ready = all(
+        (files.get(name) or {}).get("present") and (files.get(name) or {}).get("size", 0) > 0
+        for name in GEOIP_REQUIRED
+    )
+    return {
+        "ready": ready,
+        "dir": str(GEOIP_DIR),
+        "files": files,
+    }
+
+
+def _chown_app_user(path: Path) -> None:
+    try:
+        uid = pwd.getpwnam("captain").pw_uid
+        gid = grp.getgrnam("captain").gr_gid
+    except KeyError:
+        return
+    try:
+        os.chown(path, uid, gid)
+    except OSError:
+        pass
+
+
+def _looks_like_mmdb(path: Path) -> bool:
+    if not path.is_file() or path.stat().st_size < 1024:
+        return False
+    try:
+        size = path.stat().st_size
+        with path.open("rb") as fh:
+            # Metadata marker is near the end of MMDB files.
+            tail = min(size, 196608)
+            fh.seek(size - tail)
+            data = fh.read(tail)
+    except OSError:
+        return False
+    return b"\xab\xcd\xefMaxMind.com" in data
+
+
+def _geoip_month_candidates() -> list[str]:
+    now = datetime.now(tz=timezone.utc)
+    months: list[str] = []
+    y, m = now.year, now.month
+    for _ in range(3):
+        months.append(f"{y:04d}-{m:02d}")
+        m -= 1
+        if m < 1:
+            m = 12
+            y -= 1
+    return months
+
+
+def _gunzip_bytes(raw: bytes, dest: Path) -> None:
+    import gzip
+    import io
+
+    with gzip.GzipFile(fileobj=io.BytesIO(raw)) as gz, dest.open("wb") as out:
+        while True:
+            chunk = gz.read(1024 * 1024)
+            if not chunk:
+                break
+            out.write(chunk)
+
+
+def install_geoip_databases(force: bool = False) -> dict:
+    """
+    Download DB-IP Lite MMDB.gz builds into GEOIP_DIR.
+    Distinct from geo.refresh (firewall country CIDR packs).
+    """
+    GEOIP_DIR.mkdir(parents=True, exist_ok=True)
+    lock = GEOIP_DIR / ".download.lock"
+    if lock.exists():
+        age = time.time() - lock.stat().st_mtime
+        if age < 3600:
+            return {"ok": False, "error": "geoip download already in progress", "status": geoip_status()}
+    try:
+        lock.write_text(str(os.getpid()) + "\n", encoding="utf-8")
+    except OSError as exc:
+        return {"ok": False, "error": f"cannot create lock: {exc}", "status": geoip_status()}
+
+    messages: list[str] = []
+    errors: list[str] = []
+    try:
+        if DRY_RUN:
+            return {
+                "ok": True,
+                "message": "geoip.install dry-run",
+                "status": geoip_status(),
+            }
+
+        months = _geoip_month_candidates()
+        for slug in GEOIP_SLUGS:
+            dest = GEOIP_DIR / f"{slug}.mmdb"
+            if dest.is_file() and dest.stat().st_size > 1024 and not force:
+                messages.append(f"{slug}: already present")
+                continue
+            last_err = ""
+            installed = False
+            for ym in months:
+                url = f"{GEOIP_DOWNLOAD_BASE}{slug}-{ym}.mmdb.gz"
+                code, body = http_get_bytes(url, timeout=300)
+                if code != 0 or not isinstance(body, (bytes, bytearray)):
+                    last_err = f"{ym}: {body}"
+                    continue
+                if len(body) < 2 or body[0] != 0x1F or body[1] != 0x8B:
+                    last_err = f"{ym}: response was not gzip"
+                    continue
+                tmp = GEOIP_DIR / f".{slug}.download.tmp"
+                try:
+                    _gunzip_bytes(bytes(body), tmp)
+                except OSError as exc:
+                    last_err = f"{ym}: gunzip failed ({exc})"
+                    tmp.unlink(missing_ok=True)
+                    continue
+                if not _looks_like_mmdb(tmp):
+                    last_err = f"{ym}: not a valid MMDB"
+                    tmp.unlink(missing_ok=True)
+                    continue
+                tmp.replace(dest)
+                dest.chmod(0o644)
+                _chown_app_user(dest)
+                messages.append(f"{slug}: installed from {ym}")
+                installed = True
+                break
+            if not installed:
+                errors.append(f"{slug}: {last_err or 'download failed'}")
+
+        _chown_app_user(GEOIP_DIR)
+        status = geoip_status()
+        if errors and not status["ready"]:
+            return {
+                "ok": False,
+                "error": "; ".join(errors),
+                "message": "; ".join(messages) if messages else "",
+                "status": status,
+            }
+        msg_parts = messages + ([f"warnings: {'; '.join(errors)}"] if errors else [])
+        return {
+            "ok": True,
+            "message": "; ".join(msg_parts) if msg_parts else "geoip ready",
+            "status": status,
+        }
+    finally:
+        lock.unlink(missing_ok=True)
+
+
+def valid_zone(zone: str) -> bool:
+    if not ZONE_RE.match(zone):
+        return False
+    path = ZONEINFO / zone
+    return path.exists() and not path.is_dir()
+
+
+def apply_timezone(zone: str) -> str:
+    try:
+        SYSTEM_DESIRED.mkdir(parents=True, exist_ok=True)
+        (SYSTEM_DESIRED / "timezone").write_text(zone + "\n", encoding="utf-8")
+    except OSError:
+        if not DRY_RUN:
+            raise
+    if DRY_RUN:
+        return f"timezone {zone} (dry-run)"
+    code, err = run(["timedatectl", "set-timezone", zone])
+    if code != 0:
+        Path("/etc/localtime").unlink(missing_ok=True)
+        Path("/etc/localtime").symlink_to(str(ZONEINFO / zone))
+        Path("/etc/timezone").write_text(zone + "\n", encoding="utf-8")
+    for pool in (
+        Path("/etc/php/8.4/fpm/pool.d/captain.conf"),
+        Path("/etc/php/8.3/fpm/pool.d/captain.conf"),
+    ):
+        if not pool.is_file():
+            continue
+        text = pool.read_text(encoding="utf-8")
+        line = f"php_admin_value[date.timezone] = {zone}"
+        if "php_admin_value[date.timezone]" in text:
+            text = re.sub(
+                r"^php_admin_value\[date\.timezone\].*$",
+                line,
+                text,
+                flags=re.M,
+            )
+        else:
+            text = text.rstrip() + "\n" + line + "\n"
+        pool.write_text(text, encoding="utf-8")
+    for confd in (Path("/etc/php/8.4/cli/conf.d"), Path("/etc/php/8.4/fpm/conf.d")):
+        confd.mkdir(parents=True, exist_ok=True)
+        (confd / "99-captain-timezone.ini").write_text(f"date.timezone={zone}\n", encoding="utf-8")
+    run(["systemctl", "reload", "php8.4-fpm"])
+    if code != 0 and err:
+        return f"timezone {zone} (timedatectl: {err})"
+    return f"timezone {zone}"
+
+
+def valid_cidr(value: str) -> bool:
+    if not CIDR_RE.match(value):
+        return False
+    if "." in value:
+        host = value.split("/", 1)[0]
+        for octet in host.split("."):
+            if int(octet) > 255:
+                return False
+    return True
+
+
+def is_fqdn(value: str) -> bool:
+    return bool(FQDN_RE.match(value)) and "/" not in value and not CIDR_RE.match(value)
+
+
+def read_entry_lines(name: str) -> list[str]:
+    path = CAPTAINSHIELD_DESIRED / name
+    if not path.is_file():
+        return []
+    out: list[str] = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        out.append(line)
+    return out
+
+
+def resolve_host(host: str) -> list[str]:
+    ips: list[str] = []
+    try:
+        for info in socket.getaddrinfo(host, None):
+            addr = info[4][0]
+            if addr and addr not in ips:
+                ips.append(addr)
+    except OSError:
+        pass
+    return ips
+
+
+def own_desired(path: Path) -> None:
+    """Keep desired/resolved files writable by the captain PHP pool."""
+    try:
+        import pwd
+
+        pw = pwd.getpwnam("captain")
+        os.chown(path, pw.pw_uid, pw.pw_gid)
+    except (KeyError, OSError, PermissionError):
+        pass
+
+
+def write_list_file(path: Path, values: list[str]) -> None:
+    body = "# Managed by CaptainPBX Captain Shield\n"
+    if values:
+        body += "\n".join(values) + "\n"
+    path.write_text(body, encoding="utf-8")
+    path.chmod(0o644)
+    if path.is_relative_to(CAPTAINSHIELD_DESIRED) or path.is_relative_to(RESOLVED_DIR):
+        own_desired(path)
+
+
+def collapse_networks(entries: list[str]) -> list[str]:
+    nets = []
+    for entry in entries:
+        try:
+            nets.append(ipaddress.ip_network(entry, strict=False))
+        except ValueError:
+            continue
+    kept = []
+    for net in nets:
+        if any(net != other and net.subnet_of(other) for other in nets):
+            continue
+        if net not in kept:
+            kept.append(net)
+    out: list[str] = []
+    for net in kept:
+        if net.prefixlen in (32, 128):
+            out.append(str(net.network_address))
+        else:
+            out.append(str(net))
+    return out
+
+
+def expand_entries(entries: list[str], which: str) -> list[str]:
+    RESOLVED_DIR.mkdir(parents=True, exist_ok=True)
+    cache_path = RESOLVED_DIR / f"{which}.json"
+    prev: dict = {}
+    if cache_path.is_file():
+        try:
+            prev = json.loads(cache_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            prev = {}
+    prev_map = prev.get("by_host") if isinstance(prev.get("by_host"), dict) else {}
+    by_host: dict[str, list[str]] = {}
+    ips: list[str] = []
+    for entry in entries:
+        if CIDR_RE.match(entry) and valid_cidr(entry):
+            if entry not in ips:
+                ips.append(entry)
+            continue
+        if is_fqdn(entry):
+            resolved = resolve_host(entry)
+            if not resolved:
+                resolved = list(prev_map.get(entry) or [])
+            by_host[entry] = resolved
+            for ip in resolved:
+                if ip not in ips:
+                    ips.append(ip)
+    payload = {"ips": ips, "by_host": by_host, "updated": utc_now()}
+    cache_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    cache_path.chmod(0o644)
+    own_desired(cache_path)
+    # Wider network wins. 192.168.1.2 inside 192.168.1.0/24 must not be inserted
+    # first or nft rejects the /24 and only the single host stays allowed.
+    return collapse_networks(ips)
+
+
+def sync_firewall_desired() -> None:
+    CAPTAINSHIELD_LIVE.mkdir(parents=True, exist_ok=True)
+    admin_src = read_entry_lines("admin.allow") or read_entry_lines("trusted.ipv4")
+    sip_src = read_entry_lines("sip.allow") or read_entry_lines("sip_allow.ipv4")
+    block_src = read_entry_lines("block.permanent")
+    admin_ips = expand_entries(admin_src, "admin")
+    sip_ips = expand_entries(sip_src, "sip")
+    block_ips = expand_entries(block_src, "block")
+    write_list_file(CAPTAINSHIELD_DESIRED / "trusted.ipv4", admin_ips)
+    write_list_file(CAPTAINSHIELD_DESIRED / "sip_allow.ipv4", sip_ips)
+    write_list_file(CAPTAINSHIELD_DESIRED / "block.ipv4", block_ips)
+    for name in (
+        "mode",
+        "sip_mode",
+        "trusted.ipv4",
+        "trusted.ipv6",
+        "sip_allow.ipv4",
+        "block.ipv4",
+        "geo.json",
+        "rates.json",
+        "threat.json",
+        "ids.json",
+        "community.ipv4",
+        "rtp.json",
+    ):
+        src = CAPTAINSHIELD_DESIRED / name
+        if src.is_file():
+            dest = CAPTAINSHIELD_LIVE / name
+            dest.write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+            dest.chmod(0o644)
+    # community list may live under live from threat.refresh
+    live_community = CAPTAINSHIELD_LIVE / "community.ipv4"
+    if live_community.is_file() and not (CAPTAINSHIELD_DESIRED / "community.ipv4").is_file():
+        pass
+
+
+def refresh_geo_packs() -> str:
+    GEO_PACKS.mkdir(parents=True, exist_ok=True)
+    geo_path = CAPTAINSHIELD_DESIRED / "geo.json"
+    if not geo_path.is_file():
+        return "geo off"
+    try:
+        geo = json.loads(geo_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return "geo invalid"
+    mode = str(geo.get("mode") or "off")
+    if mode == "off":
+        return "geo off"
+    countries = list(
+        dict.fromkeys(list(geo.get("admin_countries") or []) + list(geo.get("sip_countries") or []))
+    )
+    if DRY_RUN:
+        return f"geo.refresh dry-run countries={len(countries)}"
+    ready = 0
+    for cc in countries:
+        cc_u = str(cc).upper()
+        dest = GEO_PACKS / f"{cc_u}.v4.zone"
+        if dest.is_file() and dest.stat().st_size > 0:
+            ready += 1
+            continue
+        url = f"https://www.ipdeny.com/ipblocks/data/countries/{cc_u.lower()}.zone"
+        code, body = http_get(url, timeout=25)
+        if code == 0 and body.strip():
+            dest.write_text(body, encoding="utf-8")
+            dest.chmod(0o644)
+            ready += 1
+    return f"geo packs ready={ready}/{len(countries)}"
+
+
+def read_threat_meta() -> dict:
+    threat_path = CAPTAINSHIELD_DESIRED / "threat.json"
+    meta: dict = {
+        "enabled": False,
+        "last_sync": None,
+        "count": 0,
+        "provider": "apiban",
+        "key_configured": False,
+        "last_error": None,
+    }
+    if threat_path.is_file():
+        try:
+            loaded = json.loads(threat_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                meta.update(loaded)
+        except json.JSONDecodeError:
+            pass
+    meta["key_configured"] = bool(meta.get("key_configured")) or (
+        THREAT_KEY.is_file() and bool(THREAT_KEY.read_text(encoding="utf-8").strip())
+    )
+    meta["provider"] = "apiban"
+    return meta
+
+
+def write_threat_meta(meta: dict) -> None:
+    CAPTAINSHIELD_DESIRED.mkdir(parents=True, exist_ok=True)
+    CAPTAINSHIELD_LIVE.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "enabled": bool(meta.get("enabled")),
+        "last_sync": meta.get("last_sync"),
+        "count": int(meta.get("count") or 0),
+        "provider": "apiban",
+        "key_configured": bool(meta.get("key_configured")),
+        "last_error": meta.get("last_error"),
+    }
+    text = json.dumps(payload, indent=2) + "\n"
+    threat_path = CAPTAINSHIELD_DESIRED / "threat.json"
+    threat_path.write_text(text, encoding="utf-8")
+    try:
+        threat_path.chmod(0o664)
+    except OSError:
+        pass
+    (CAPTAINSHIELD_LIVE / "threat.json").write_text(text, encoding="utf-8")
+
+
+def set_threat_key(key: str) -> str:
+    key = key.strip()
+    if not key or not APIBAN_KEY_RE.fullmatch(key):
+        raise ValueError("invalid apiban key")
+    if DRY_RUN:
+        meta = read_threat_meta()
+        meta["key_configured"] = True
+        meta["last_error"] = None
+        write_threat_meta(meta)
+        return "threat key saved (dry-run)"
+    THREAT_KEY.parent.mkdir(parents=True, exist_ok=True)
+    THREAT_KEY.write_text(key + "\n", encoding="utf-8")
+    THREAT_KEY.chmod(0o600)
+    try:
+        os.chown(str(THREAT_KEY), 0, 0)
+    except OSError:
+        pass
+    meta = read_threat_meta()
+    meta["key_configured"] = True
+    meta["last_error"] = None
+    write_threat_meta(meta)
+    return "threat key saved"
+
+
+def refresh_threat() -> str:
+    meta = read_threat_meta()
+    enabled = bool(meta.get("enabled"))
+    CAPTAINSHIELD_LIVE.mkdir(parents=True, exist_ok=True)
+    live_list = CAPTAINSHIELD_LIVE / "community.ipv4"
+    if not enabled:
+        write_list_file(live_list, [])
+        meta["count"] = 0
+        meta["last_error"] = None
+        write_threat_meta(meta)
+        return "threat disabled"
+    if DRY_RUN:
+        return "threat.refresh dry-run"
+    if not THREAT_KEY.is_file():
+        meta["key_configured"] = False
+        meta["last_error"] = "missing apiban key"
+        write_threat_meta(meta)
+        return "threat: missing apiban key"
+    key = THREAT_KEY.read_text(encoding="utf-8").strip()
+    if not key or not APIBAN_KEY_RE.fullmatch(key):
+        meta["key_configured"] = False
+        meta["last_error"] = "invalid apiban key"
+        write_threat_meta(meta)
+        return "threat: invalid apiban key"
+    meta["key_configured"] = True
+    code, body = http_get(f"https://apiban.org/ipset/{key}/listall", timeout=60)
+    if code != 0:
+        err = f"threat refresh failed: {body}"
+        meta["last_error"] = err
+        write_threat_meta(meta)
+        return err
+    ips: list[str] = []
+    for line in body.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if CIDR_RE.match(line) and valid_cidr(line):
+            ips.append(line)
+        if len(ips) >= 50000:
+            break
+    write_list_file(live_list, ips)
+    write_list_file(CAPTAINSHIELD_DESIRED / "community.ipv4", ips)
+    meta.update(
+        {
+            "enabled": True,
+            "last_sync": utc_now(),
+            "count": len(ips),
+            "provider": "apiban",
+            "key_configured": True,
+            "last_error": None,
+        }
+    )
+    write_threat_meta(meta)
+    return f"threat synced count={len(ips)}"
+
+
+def poll_ids_failures() -> str:
+    """Collect recent sshd + Asterisk auth failures into ids/detected.json for PHP IDS."""
+    ids_dir = Path("/var/lib/captainpbx/captainshield/ids")
+    ids_dir.mkdir(parents=True, exist_ok=True)
+    cursor_path = ids_dir / "cursor.json"
+    detected_path = ids_dir / "detected.json"
+    since = "2 min ago"
+    if cursor_path.is_file():
+        try:
+            prev = json.loads(cursor_path.read_text(encoding="utf-8"))
+            if isinstance(prev.get("since"), str) and prev["since"]:
+                since = prev["since"]
+        except json.JSONDecodeError:
+            pass
+    if DRY_RUN:
+        detected_path.write_text(
+            json.dumps({"failures": [], "dry_run": True}, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        return "ids.poll dry-run"
+
+    failures: list[dict] = []
+    ip_re = re.compile(r"\b(?:(?:\d{1,3}\.){3}\d{1,3})\b")
+
+    def add(ip: str, jail: str) -> None:
+        if not valid_cidr(ip):
+            return
+        if ip.startswith("127.") or ip.startswith("0."):
+            return
+        failures.append({"ip": ip, "jail": jail, "at": utc_now()})
+
+    code, out = run(
+        [
+            "journalctl",
+            "-u",
+            "ssh",
+            "-u",
+            "ssh.service",
+            "-u",
+            "sshd",
+            "--since",
+            since,
+            "-o",
+            "cat",
+            "--no-pager",
+        ],
+        timeout=15,
+    )
+    if code != 0:
+        code, out = run(
+            ["journalctl", "_COMM=sshd", "--since", since, "-o", "cat", "--no-pager"],
+            timeout=15,
+        )
+    for line in (out or "").splitlines():
+        low = line.lower()
+        if (
+            "failed password" in low
+            or "invalid user" in low
+            or "authentication failure" in low
+        ):
+            for ip in ip_re.findall(line):
+                add(ip, "ssh")
+
+    code, out = run(
+        ["journalctl", "-u", "asterisk", "--since", since, "-o", "cat", "--no-pager"],
+        timeout=15,
+    )
+    ast_text = out or ""
+    for log_path in (
+        Path("/var/log/asterisk/messages"),
+        Path("/var/log/asterisk/full"),
+        Path("/var/log/asterisk/security"),
+    ):
+        if log_path.is_file():
+            try:
+                data = log_path.read_bytes()[-200_000:].decode("utf-8", "replace")
+                ast_text += "\n" + data
+            except OSError:
+                pass
+    sip_markers = (
+        "failed to authenticate",
+        "wrong password",
+        "no matching endpoint found",
+        "failed to authenticate device",
+        "challengeresponsefailed",
+        "invalidaccountid",
+        "failedacl",
+        "security_event",
+    )
+    for line in ast_text.splitlines():
+        low = line.lower()
+        if any(m in low for m in sip_markers):
+            found = ip_re.findall(line)
+            if found:
+                add(found[-1], "sip_auth")
+
+    seen: set[tuple[str, str]] = set()
+    uniq: list[dict] = []
+    for row in failures:
+        key = (row["ip"], row["jail"])
+        if key in seen:
+            continue
+        seen.add(key)
+        uniq.append(row)
+
+    detected_path.write_text(
+        json.dumps(
+            {"failures": uniq, "since": since, "polled_at": utc_now()},
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    detected_path.chmod(0o644)
+    cursor_path.write_text(json.dumps({"since": utc_now()}, indent=2) + "\n", encoding="utf-8")
+    return f"ids.poll failures={len(uniq)}"
+
+
+def network_desired_path() -> Path:
+    return SYSTEM_DESIRED / "network.json"
+
+
+def valid_ipv4(value: str) -> bool:
+    try:
+        ipaddress.IPv4Address(value)
+    except ValueError:
+        return False
+    return True
+
+
+def valid_hostname(name: str) -> bool:
+    if not name or name.lower() in {"localhost", "localhost.localdomain"}:
+        return False
+    return bool(HOSTNAME_RE.fullmatch(name))
+
+
+def valid_iface_name(name: str) -> bool:
+    return bool(IFACE_RE.fullmatch(name)) and name != "lo"
+
+
+def iface_exists(name: str) -> bool:
+    return Path(f"/sys/class/net/{name}").is_dir()
+
+
+def ip_json(argv: list[str]) -> list:
+    if DRY_RUN:
+        try:
+            proc = subprocess.run(argv, capture_output=True, text=True, timeout=8, check=False)
+        except (FileNotFoundError, subprocess.TimeoutExpired):
+            return []
+        if proc.returncode != 0 or not (proc.stdout or "").strip():
+            return []
+        try:
+            data = json.loads(proc.stdout)
+        except json.JSONDecodeError:
+            return []
+        return data if isinstance(data, list) else []
+    code, err = 0, ""
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=8, check=False)
+        code = proc.returncode
+        raw = proc.stdout or ""
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return []
+    if code != 0:
+        return []
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        return []
+    return data if isinstance(data, list) else []
+
+
+def is_physical_ether(link: dict) -> bool:
+    name = str(link.get("ifname") or "")
+    if not valid_iface_name(name):
+        return False
+    low = name.lower()
+    if any(low.startswith(prefix) for prefix in VIRTUAL_IFACE_PREFIXES):
+        return False
+    if link.get("link_type") not in (None, "", "ether"):
+        return False
+    kind = (link.get("linkinfo") or {}).get("info_kind")
+    return not kind
+
+
+def parse_managed_methods() -> dict[str, str]:
+    methods: dict[str, str] = {}
+    if not NETWORK_INTERFACES.is_file():
+        return methods
+    current = ""
+    try:
+        lines = NETWORK_INTERFACES.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return methods
+    for line in lines:
+        parts = line.split()
+        if len(parts) >= 4 and parts[0] == "iface" and parts[2] == "inet":
+            current = parts[1]
+            methods[current] = parts[3]
+    return methods
+
+
+def read_resolv() -> tuple[list[str], str]:
+    dns: list[str] = []
+    search = ""
+    if not NETWORK_RESOLV.is_file():
+        return dns, search
+    try:
+        text = NETWORK_RESOLV.read_text(encoding="utf-8")
+    except OSError:
+        return dns, search
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[0] == "nameserver" and valid_ipv4(parts[1]) and parts[1] not in dns:
+            dns.append(parts[1])
+        if len(parts) >= 2 and parts[0] == "search" and not search:
+            search = parts[1]
+    return dns, search
+
+
+def read_hostname() -> str:
+    desired = SYSTEM_DESIRED / "hostname"
+    if desired.is_file():
+        raw = desired.read_text(encoding="utf-8").strip()
+        if raw:
+            return raw
+    try:
+        return socket.gethostname()
+    except OSError:
+        return "captain"
+
+
+def load_desired_network() -> dict:
+    path = network_desired_path()
+    if not path.is_file():
+        return {"hostname": read_hostname(), "interfaces": []}
+    try:
+        loaded = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {"hostname": read_hostname(), "interfaces": []}
+    if not isinstance(loaded, dict):
+        return {"hostname": read_hostname(), "interfaces": []}
+    ifaces = loaded.get("interfaces")
+    if not isinstance(ifaces, list):
+        ifaces = []
+    return {
+        "hostname": str(loaded.get("hostname") or read_hostname()),
+        "interfaces": [row for row in ifaces if isinstance(row, dict)],
+    }
+
+
+def write_desired_network(payload: dict) -> None:
+    SYSTEM_DESIRED.mkdir(parents=True, exist_ok=True)
+    path = network_desired_path()
+    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    path.chmod(0o644)
+    own_desired(path)
+
+
+def network_status() -> dict:
+    methods = parse_managed_methods()
+    links = ip_json(["ip", "-j", "link"])
+    addrs = ip_json(["ip", "-j", "-4", "addr"])
+    addrs6 = ip_json(["ip", "-j", "-6", "addr"])
+    addr4 = {row.get("ifname"): row for row in addrs}
+    addr6 = {row.get("ifname"): row for row in addrs6}
+    interfaces: list[dict] = []
+    for link in links:
+        if not is_physical_ether(link):
+            continue
+        name = str(link.get("ifname") or "")
+        flags = link.get("flags") or []
+        ipv4: list[str] = []
+        for info in (addr4.get(name) or {}).get("addr_info") or []:
+            if info.get("family") == "inet" and info.get("local"):
+                ipv4.append(f"{info['local']}/{info.get('prefixlen', 24)}")
+        ipv6: list[str] = []
+        for info in (addr6.get(name) or {}).get("addr_info") or []:
+            if info.get("family") == "inet6" and info.get("local") and info.get("scope") == "global":
+                ipv6.append(f"{info['local']}/{info.get('prefixlen', 64)}")
+        interfaces.append(
+            {
+                "name": name,
+                "mac": str(link.get("address") or ""),
+                "link": "up" if "UP" in flags else "down",
+                "ipv4": ipv4,
+                "ipv6": ipv6,
+                "method": methods.get(name) or "dhcp",
+            }
+        )
+    dns, search = read_resolv()
+    return {
+        "interfaces": interfaces,
+        "hostname": read_hostname(),
+        "dns": dns,
+        "search": search,
+    }
+
+
+def parse_dns_arg(raw: object) -> list[str]:
+    if isinstance(raw, list):
+        parts = [str(item).strip() for item in raw]
+    else:
+        parts = str(raw or "").split()
+    out: list[str] = []
+    for part in parts:
+        if not part:
+            continue
+        if not valid_ipv4(part):
+            raise ValueError("invalid DNS server")
+        if part not in out:
+            out.append(part)
+        if len(out) >= 3:
+            break
+    return out
+
+
+def spec_from_request(req: dict) -> dict:
+    name = str(req.get("iface") or req.get("name") or "").strip()
+    if not valid_iface_name(name):
+        raise ValueError("invalid interface")
+    if not DRY_RUN and not iface_exists(name):
+        raise ValueError("interface not found")
+    method = str(req.get("method") or "dhcp").strip().lower()
+    if method not in {"dhcp", "static"}:
+        raise ValueError("invalid method")
+    spec: dict = {"name": name, "method": method}
+    if method == "static":
+        address = str(req.get("address") or "").strip()
+        if not valid_ipv4(address):
+            raise ValueError("invalid IPv4 address")
+        try:
+            prefix = int(req.get("prefix") or 24)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("invalid prefix") from exc
+        if prefix < 1 or prefix > 32:
+            raise ValueError("invalid prefix")
+        gateway = str(req.get("gateway") or "").strip()
+        if not gateway:
+            raise ValueError("gateway required for static")
+        if not valid_ipv4(gateway):
+            raise ValueError("invalid gateway")
+        try:
+            net = ipaddress.IPv4Network(f"{address}/{prefix}", strict=False)
+            gw = ipaddress.IPv4Address(gateway)
+        except ValueError as exc:
+            raise ValueError("invalid gateway") from exc
+        if gw not in net or gw == ipaddress.IPv4Address(address):
+            raise ValueError("gateway not on interface subnet")
+        if prefix <= 30 and (gw == net.network_address or gw == net.broadcast_address):
+            raise ValueError("gateway not on interface subnet")
+        dns = parse_dns_arg(req.get("dns"))
+        if not dns:
+            raise ValueError("DNS servers required for static")
+        search = str(req.get("search") or "").strip()
+        if search and not HOSTNAME_RE.fullmatch(search):
+            raise ValueError("invalid search domain")
+        spec.update(
+            {
+                "address": address,
+                "prefix": prefix,
+                "gateway": gateway,
+                "dns": dns,
+                "search": search,
+            }
+        )
+    return spec
+
+
+def ensure_base_interfaces() -> None:
+    """Keep /etc/network/interfaces loopback-only so interfaces.d/captainpbx owns NICs."""
+    if DRY_RUN and not os.environ.get("CAPTAIN_NETWORK_BASE"):
+        return
+    NETWORK_BASE.parent.mkdir(parents=True, exist_ok=True)
+    NETWORK_BASE.write_text(NETWORK_BASE_BODY, encoding="utf-8")
+
+
+def render_interfaces(ifaces: list[dict]) -> str:
+    lines = ["# Managed by CaptainPBX Captain Bridge. Do not edit.", ""]
+    for spec in ifaces:
+        name = str(spec.get("name") or "")
+        if not valid_iface_name(name):
+            continue
+        method = str(spec.get("method") or "dhcp")
+        lines.append(f"auto {name}")
+        if method == "static":
+            address = str(spec.get("address") or "")
+            prefix = int(spec.get("prefix") or 24)
+            net = ipaddress.IPv4Network(f"{address}/{prefix}", strict=False)
+            gateway = str(spec.get("gateway") or "")
+            lines.append(f"iface {name} inet static")
+            lines.append(f"    address {address}")
+            lines.append(f"    netmask {net.netmask}")
+            if gateway:
+                lines.append(f"    gateway {gateway}")
+            dns = spec.get("dns") if isinstance(spec.get("dns"), list) else []
+            if dns:
+                lines.append("    dns-nameservers " + " ".join(str(d) for d in dns))
+            search = str(spec.get("search") or "")
+            if search:
+                lines.append(f"    dns-search {search}")
+        else:
+            lines.append(f"iface {name} inet dhcp")
+        lines.append("")
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def write_resolv(dns: list[str], search: str) -> None:
+    body = "# Generated by CaptainPBX Captain Bridge (static IPv4)\n"
+    if search:
+        body += f"search {search}\n"
+    for server in dns:
+        body += f"nameserver {server}\n"
+    NETWORK_RESOLV.write_text(body, encoding="utf-8")
+
+
+def iface_ipv4_list(name: str) -> list[str]:
+    rows = ip_json(["ip", "-j", "-4", "addr", "show", "dev", name])
+    out: list[str] = []
+    for row in rows:
+        for info in row.get("addr_info") or []:
+            if info.get("family") == "inet" and info.get("local"):
+                out.append(str(info["local"]))
+    return out
+
+
+def has_default_route() -> bool:
+    routes = ip_json(["ip", "-j", "route"])
+    return any(row.get("dst") in {"default", "0.0.0.0/0"} for row in routes)
+
+
+def snapshot_text(path: Path) -> str | None:
+    if not path.is_file():
+        return None
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+
+
+def restore_text(path: Path, previous: str | None) -> None:
+    if previous is None:
+        if path.is_file():
+            path.unlink()
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(previous, encoding="utf-8")
+
+
+def first_executable(candidates: tuple[str, ...]) -> str | None:
+    for raw in candidates:
+        path = Path(raw)
+        if path.is_file() and os.access(path, os.X_OK):
+            return str(path)
+    return None
+
+
+def stop_dhcp_clients(name: str) -> None:
+    """Release dhclient and dhcpcd so a static ifup is not overwritten."""
+    dhclient = first_executable(DHCLIENT_BINS)
+    if dhclient:
+        run([dhclient, "-r", name], timeout=10)
+    dhcpcd = first_executable(DHCPCD_BINS)
+    if dhcpcd:
+        run([dhcpcd, "-k", name], timeout=15)
+        run([dhcpcd, "-x", name], timeout=10)
+
+
+def static_denied_ifaces(ifaces: list[dict]) -> list[str]:
+    names: list[str] = []
+    for spec in ifaces:
+        name = str(spec.get("name") or "")
+        if valid_iface_name(name) and str(spec.get("method") or "") == "static":
+            names.append(name)
+    return names
+
+
+def strip_captain_dhcpcd_block(text: str) -> str:
+    begin = text.find(DHCPCD_MARK_BEGIN)
+    if begin < 0:
+        return text
+    end = text.find(DHCPCD_MARK_END, begin)
+    if end < 0:
+        return text
+    end += len(DHCPCD_MARK_END)
+    if end < len(text) and text[end] == "\n":
+        end += 1
+    before = text[:begin].rstrip("\n")
+    after = text[end:].lstrip("\n")
+    if before and after:
+        return before + "\n\n" + after
+    if before:
+        return before + "\n"
+    return after
+
+
+def sync_dhcpcd_deny(ifaces: list[dict]) -> None:
+    """Keep dhcpcd off NICs that Captain Bridge manages as static IPv4."""
+    if DRY_RUN and not os.environ.get("CAPTAIN_DHCPCD_CONF"):
+        return
+    denied = static_denied_ifaces(ifaces)
+    block = ""
+    if denied:
+        block = (
+            f"{DHCPCD_MARK_BEGIN}\n"
+            "# Captain Bridge static IPv4 — dhcpcd must not reclaim these NICs.\n"
+            f"denyinterfaces {' '.join(denied)}\n"
+            "nohook resolv.conf\n"
+            f"{DHCPCD_MARK_END}\n"
+        )
+    path = DHCPCD_CONF
+    if not path.is_file():
+        if not block or not os.environ.get("CAPTAIN_DHCPCD_CONF"):
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(block, encoding="utf-8")
+        return
+    text = strip_captain_dhcpcd_block(path.read_text(encoding="utf-8"))
+    if block:
+        if text and not text.endswith("\n"):
+            text += "\n"
+        if text:
+            text += "\n"
+        text += block
+    path.write_text(text, encoding="utf-8")
+
+
+def iface_ipv4_cidrs(name: str) -> list[tuple[str, int]]:
+    rows = ip_json(["ip", "-j", "-4", "addr", "show", "dev", name])
+    out: list[tuple[str, int]] = []
+    for row in rows:
+        for info in row.get("addr_info") or []:
+            if info.get("family") == "inet" and info.get("local"):
+                out.append((str(info["local"]), int(info.get("prefixlen") or 24)))
+    return out
+
+
+def flush_other_ipv4(name: str, keep: str) -> None:
+    for addr, prefix in iface_ipv4_cidrs(name):
+        if addr == keep:
+            continue
+        run(["ip", "addr", "del", f"{addr}/{prefix}", "dev", name], timeout=10)
+
+
+def default_route_via(gateway: str, dev: str) -> bool:
+    routes = ip_json(["ip", "-j", "route"])
+    return any(
+        row.get("dst") in {"default", "0.0.0.0/0"}
+        and str(row.get("gateway") or "") == gateway
+        and str(row.get("dev") or "") == dev
+        for row in routes
+    )
+
+
+def ensure_default_route(dev: str, gateway: str) -> None:
+    run(["ip", "route", "replace", "default", "via", gateway, "dev", dev], timeout=10)
+
+
+def bring_iface(name: str, method: str = "dhcp") -> tuple[int, str]:
+    stop_dhcp_clients(name)
+    run(["ip", "link", "set", name, "up"], timeout=10)
+    run(["ifdown", "--force", name], timeout=15)
+    code, err = run(["ifup", name], timeout=25)
+    if method == "static":
+        stop_dhcp_clients(name)
+    return code, err
+
+
+def wait_ipv4(name: str, seconds: float = 8.0, address: str | None = None) -> bool:
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        have = iface_ipv4_list(name)
+        if address:
+            if address in have:
+                return True
+        elif have:
+            return True
+        time.sleep(0.4)
+    have = iface_ipv4_list(name)
+    return address in have if address else bool(have)
+
+
+def apply_network(req: dict) -> str:
+    spec = spec_from_request(req)
+    desired = load_desired_network()
+    others = [
+        row
+        for row in desired.get("interfaces") or []
+        if isinstance(row, dict) and str(row.get("name") or "") != spec["name"]
+    ]
+    desired["interfaces"] = others + [spec]
+    try:
+        write_desired_network(desired)
+    except OSError:
+        if not DRY_RUN:
+            raise
+    if DRY_RUN:
+        if os.environ.get("CAPTAIN_NETWORK_BASE"):
+            ensure_base_interfaces()
+        if os.environ.get("CAPTAIN_NETWORK_INTERFACES"):
+            NETWORK_INTERFACES.parent.mkdir(parents=True, exist_ok=True)
+            NETWORK_INTERFACES.write_text(render_interfaces(desired["interfaces"]), encoding="utf-8")
+            if spec["method"] == "static" and os.environ.get("CAPTAIN_NETWORK_RESOLV"):
+                write_resolv(list(spec.get("dns") or []), str(spec.get("search") or ""))
+        if os.environ.get("CAPTAIN_DHCPCD_CONF"):
+            sync_dhcpcd_deny(desired["interfaces"])
+        return f"network {spec['name']} {spec['method']} (dry-run)"
+    prev_base = snapshot_text(NETWORK_BASE)
+    prev_ifaces = snapshot_text(NETWORK_INTERFACES)
+    prev_resolv = snapshot_text(NETWORK_RESOLV)
+    prev_dhcpcd = snapshot_text(DHCPCD_CONF)
+    ensure_base_interfaces()
+    NETWORK_INTERFACES.parent.mkdir(parents=True, exist_ok=True)
+    NETWORK_INTERFACES.write_text(render_interfaces(desired["interfaces"]), encoding="utf-8")
+    sync_dhcpcd_deny(desired["interfaces"])
+    if spec["method"] == "static":
+        write_resolv(list(spec.get("dns") or []), str(spec.get("search") or ""))
+    code, err = bring_iface(spec["name"], spec["method"])
+    if spec["method"] == "static":
+        address = str(spec.get("address") or "")
+        gateway = str(spec.get("gateway") or "")
+        if address:
+            flush_other_ipv4(spec["name"], address)
+        if gateway:
+            ensure_default_route(spec["name"], gateway)
+        write_resolv(list(spec.get("dns") or []), str(spec.get("search") or ""))
+        ok = wait_ipv4(spec["name"], address=address or None)
+        extras = [item for item in iface_ipv4_list(spec["name"]) if item != address]
+        if extras:
+            ok = False
+            err = err or f"leftover address {extras[0]} on {spec['name']}"
+        if gateway and not default_route_via(gateway, spec["name"]):
+            ok = False
+            err = err or "missing default route"
+    else:
+        ok = wait_ipv4(spec["name"])
+    if not ok:
+        restore_text(NETWORK_BASE, prev_base)
+        restore_text(NETWORK_INTERFACES, prev_ifaces)
+        restore_text(NETWORK_RESOLV, prev_resolv)
+        restore_text(DHCPCD_CONF, prev_dhcpcd)
+        bring_iface(spec["name"])
+        raise OSError(err or f"no IPv4 on {spec['name']}; rolled back")
+    if code != 0 and not iface_ipv4_list(spec["name"]):
+        restore_text(NETWORK_BASE, prev_base)
+        restore_text(NETWORK_INTERFACES, prev_ifaces)
+        restore_text(NETWORK_RESOLV, prev_resolv)
+        restore_text(DHCPCD_CONF, prev_dhcpcd)
+        bring_iface(spec["name"])
+        raise OSError(err or f"ifup {spec['name']} failed; rolled back")
+    return f"network {spec['name']} {spec['method']}"
+
+
+def apply_hostname(name: str) -> str:
+    SYSTEM_DESIRED.mkdir(parents=True, exist_ok=True)
+    host_path = SYSTEM_DESIRED / "hostname"
+    host_path.write_text(name + "\n", encoding="utf-8")
+    host_path.chmod(0o644)
+    own_desired(host_path)
+    desired = load_desired_network()
+    desired["hostname"] = name
+    write_desired_network(desired)
+    if DRY_RUN:
+        if os.environ.get("CAPTAIN_NETWORK_HOSTS"):
+            update_hosts_file(name)
+        return f"hostname {name} (dry-run)"
+    code, err = run(["hostnamectl", "set-hostname", name])
+    update_hosts_file(name)
+    if code != 0:
+        raise OSError(err or "hostnamectl failed")
+    return f"hostname {name}"
+
+
+def update_hosts_file(name: str) -> None:
+    short = name.split(".", 1)[0]
+    line = f"127.0.1.1\t{name}"
+    if short != name:
+        line += f" {short}"
+    line += "\n"
+    if NETWORK_HOSTS.is_file():
+        text = NETWORK_HOSTS.read_text(encoding="utf-8")
+    else:
+        text = ""
+    replaced = False
+    out: list[str] = []
+    for existing in text.splitlines(keepends=True):
+        if existing.startswith("127.0.1.1"):
+            out.append(line)
+            replaced = True
+        else:
+            out.append(existing)
+    if not replaced:
+        if out and not out[-1].endswith("\n"):
+            out.append("\n")
+        out.append(line)
+    NETWORK_HOSTS.parent.mkdir(parents=True, exist_ok=True)
+    NETWORK_HOSTS.write_text("".join(out), encoding="utf-8")
+
+
+LOCAL_MTA_HOSTS = {"", "127.0.0.1", "localhost", "::1", "sendmail"}
+MAIL_HOST_RE = re.compile(
+    r"^(?:(?:\d{1,3}\.){3}\d{1,3})$"
+    r"|^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+    r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$"
+)
+POSTFIX_SASL = Path(os.environ.get("CAPTAIN_POSTFIX_SASL", "/etc/postfix/sasl_passwd"))
+POSTFIX_GENERIC = Path(os.environ.get("CAPTAIN_POSTFIX_GENERIC", "/etc/postfix/generic"))
+
+
+def valid_mail_host(host: str) -> bool:
+    if host in LOCAL_MTA_HOSTS:
+        return True
+    return bool(MAIL_HOST_RE.match(host))
+
+
+def apply_mail_relay(req: dict) -> str:
+    """Point local Postfix at an operator SMTP relay (or local-only if host is loopback)."""
+    enabled = str(req.get("enabled") or "1").strip().lower() not in {"0", "false", "no"}
+    host = str(req.get("host") or "").strip().lower()
+    try:
+        port = int(str(req.get("port") or "25").strip() or "25")
+    except ValueError as exc:
+        raise ValueError("invalid mail port") from exc
+    if port < 1 or port > 65535:
+        raise ValueError("invalid mail port")
+    encryption = str(req.get("encryption") or "none").strip().lower()
+    if encryption not in {"none", "starttls", "tls"}:
+        encryption = "none"
+    username = str(req.get("username") or "")
+    password = str(req.get("password") or "")
+    from_addr = str(req.get("from_address") or "").strip()
+    if not valid_mail_host(host):
+        raise ValueError("invalid mail host")
+    use_relay = bool(enabled and host not in LOCAL_MTA_HOSTS)
+    if DRY_RUN:
+        return f"mail relay {'on ' + host if use_relay else 'local'} (dry-run)"
+    postconf = Path("/usr/sbin/postconf")
+    if not postconf.is_file():
+        return "postfix not installed"
+
+    def pc(*args: str) -> None:
+        code, err = run([str(postconf), "-e", *args])
+        if code != 0:
+            raise OSError(err or "postconf failed")
+
+    if not use_relay:
+        pc("relayhost =")
+        pc("smtp_sasl_auth_enable = no")
+        pc("smtp_sasl_password_maps =")
+        pc("smtp_generic_maps =")
+        pc("smtp_tls_security_level = may")
+        pc("default_transport = smtp")
+        run(["postfix", "reload"])
+        return "mail relay local"
+
+    relay = f"[{host}]:{port}"
+    pc(f"relayhost = {relay}")
+    pc("default_transport = smtp")
+    if encryption in {"starttls", "tls"}:
+        pc("smtp_tls_security_level = encrypt")
+    else:
+        pc("smtp_tls_security_level = may")
+    if username:
+        POSTFIX_SASL.parent.mkdir(parents=True, exist_ok=True)
+        POSTFIX_SASL.write_text(f"{relay}\t{username}:{password}\n", encoding="utf-8")
+        os.chmod(POSTFIX_SASL, 0o600)
+        code, err = run(["postmap", f"hash:{POSTFIX_SASL}"])
+        if code != 0:
+            raise OSError(err or "postmap sasl_passwd failed")
+        db = Path(str(POSTFIX_SASL) + ".db")
+        if db.is_file():
+            os.chmod(db, 0o600)
+        pc("smtp_sasl_auth_enable = yes")
+        pc(f"smtp_sasl_password_maps = hash:{POSTFIX_SASL}")
+        pc("smtp_sasl_security_options = noanonymous")
+        pc("smtp_sasl_tls_security_options = noanonymous")
+        pc("smtp_sasl_mechanism_filter = plain, login")
+    else:
+        pc("smtp_sasl_auth_enable = no")
+        pc("smtp_sasl_password_maps =")
+    if "@" in from_addr:
+        lines = [
+            f"root@localhost\t{from_addr}",
+            f"captain@localhost\t{from_addr}",
+            f"noreply@captainpbx.local\t{from_addr}",
+            f"@captainpbx.local\t{from_addr}",
+            f"@localhost\t{from_addr}",
+            f"@localhost.localdomain\t{from_addr}",
+        ]
+        hn = socket.gethostname().strip().lower()
+        if hn and hn not in {"localhost", "localhost.localdomain"}:
+            lines.append(f"@{hn}\t{from_addr}")
+            short = hn.split(".", 1)[0]
+            if short != hn:
+                lines.append(f"@{short}\t{from_addr}")
+        POSTFIX_GENERIC.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        os.chmod(POSTFIX_GENERIC, 0o644)
+        code, err = run(["postmap", f"hash:{POSTFIX_GENERIC}"])
+        if code != 0:
+            raise OSError(err or "postmap generic failed")
+        pc(f"smtp_generic_maps = hash:{POSTFIX_GENERIC}")
+    else:
+        pc("smtp_generic_maps =")
+    run(["postfix", "reload"])
+    return f"mail relay {host}:{port}"
+
+
+APT_ALLOW = Path(os.environ.get("CAPTAIN_APT_ALLOW", "/run/captainpbx/apt-allow"))
+APT_STACK_LIST = Path(os.environ.get("CAPTAIN_APT_STACK_LIST", "/etc/captainpbx/apt-stack.list"))
+APT_STATUS_PATH = Path(
+    os.environ.get("CAPTAIN_APT_STATUS", "/var/lib/captainpbx/system/apt-status.json")
+)
+APT_ALLOW_TTL = 180
+STACK_PREFIXES = (
+    "php",
+    "nodejs",
+    "npm",
+    "libnode",
+    "mariadb",
+    "nginx",
+    "libnginx",
+)
+INST_RE = re.compile(r"^Inst\s+(\S+)\s+\[([^\]]+)\]\s+\(([^ )]+)")
+FRONTEND_NOTE = (
+    "The admin UI is baked into the appliance image. Debian apt does not update "
+    "React or the Node packages used to build it."
+)
+
+
+def apt_env() -> dict[str, str]:
+    env = os.environ.copy()
+    env["DEBIAN_FRONTEND"] = "noninteractive"
+    env["APT_LISTCHANGES_FRONTEND"] = "none"
+    return env
+
+
+def apt_update_argv() -> list[str]:
+    # Bound network waits so apt.check cannot sit past nginx/PHP budgets.
+    return [
+        "apt-get",
+        "-o",
+        "Acquire::Retries=1",
+        "-o",
+        "Acquire::http::Timeout=20",
+        "-o",
+        "Acquire::https::Timeout=20",
+        "-o",
+        "Acquire::ftp::Timeout=20",
+        "update",
+        "-qq",
+    ]
+
+
+def stack_prefixes() -> list[str]:
+    if APT_STACK_LIST.is_file():
+        out: list[str] = []
+        for line in APT_STACK_LIST.read_text(encoding="utf-8").splitlines():
+            s = line.split("#", 1)[0].strip().lower()
+            if s:
+                out.append(s)
+        if out:
+            return out
+    return list(STACK_PREFIXES)
+
+
+def is_stack_package(name: str) -> bool:
+    n = name.lower()
+    for prefix in stack_prefixes():
+        if n == prefix or n.startswith(prefix + "-") or n.startswith(prefix + "."):
+            return True
+        rest = n[len(prefix) :] if n.startswith(prefix) else ""
+        if rest[:1].isdigit():
+            return True
+    return False
+
+
+def apt_allow_active() -> bool:
+    if not APT_ALLOW.is_file():
+        return False
+    raw = APT_ALLOW.read_text(encoding="utf-8").strip()
+    digits = "".join(ch for ch in raw if ch.isdigit())
+    now = int(time.time())
+    if digits:
+        try:
+            return now <= int(digits)
+        except ValueError:
+            pass
+    try:
+        return (now - int(APT_ALLOW.stat().st_mtime)) <= APT_ALLOW_TTL
+    except OSError:
+        return False
+
+
+def write_apt_allow() -> None:
+    APT_ALLOW.parent.mkdir(parents=True, exist_ok=True)
+    APT_ALLOW.write_text(str(int(time.time()) + APT_ALLOW_TTL), encoding="utf-8")
+    try:
+        os.chmod(APT_ALLOW, 0o600)
+    except OSError:
+        pass
+
+
+def clear_apt_allow() -> None:
+    try:
+        APT_ALLOW.unlink()
+    except FileNotFoundError:
+        pass
+
+
+def timers_masked() -> bool:
+    timer = Path("/etc/systemd/system/apt-daily.timer")
+    try:
+        if timer.is_symlink() and os.path.realpath(timer) == "/dev/null":
+            return True
+    except OSError:
+        pass
+    code, out = run(["systemctl", "is-enabled", "apt-daily.timer"], timeout=5)
+    return "masked" in out.lower()
+
+
+def held_packages() -> list[str]:
+    code, out, err = run_stdout(["apt-mark", "showhold"], timeout=20)
+    if code != 0:
+        return []
+    names = [line.strip() for line in out.splitlines() if line.strip() and not line.startswith("dry-run")]
+    return sorted(names)
+
+
+def parse_upgrade_plan(text: str) -> list[dict[str, str]]:
+    rows: list[dict[str, str]] = []
+    for line in text.splitlines():
+        match = INST_RE.match(line.strip())
+        if match:
+            rows.append({"name": match.group(1), "from": match.group(2), "to": match.group(3)})
+    return rows
+
+
+def simulate_upgrade(ignore_hold: bool) -> list[dict[str, str]]:
+    argv = ["apt-get", "-s", "-o", "Debug::NoLocking=true"]
+    if ignore_hold:
+        argv.append("--ignore-hold")
+    argv.append("upgrade")
+    code, out, err = run_stdout(argv, timeout=90, env=apt_env())
+    if code != 0:
+        raise OSError((err or out or "apt-get simulate failed").strip()[:400])
+    return parse_upgrade_plan(out)
+
+
+def split_plan(rows: list[dict[str, str]]) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    safe: list[dict[str, str]] = []
+    stack: list[dict[str, str]] = []
+    for row in rows:
+        if is_stack_package(row["name"]):
+            stack.append(row)
+        else:
+            safe.append(row)
+    return safe, stack
+
+
+def empty_apt_payload() -> dict:
+    return {
+        "locked": True,
+        "holds_applied": False,
+        "held": [],
+        "safe": [],
+        "stack": [],
+        "timers_masked": True,
+        "allow_active": False,
+        "checked_at": None,
+        "frontend_note": FRONTEND_NOTE,
+    }
+
+
+def load_saved_apt_status() -> dict:
+    if not APT_STATUS_PATH.is_file():
+        return {}
+    try:
+        decoded = json.loads(APT_STATUS_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return decoded if isinstance(decoded, dict) else {}
+
+
+def write_apt_status(data: dict) -> None:
+    if DRY_RUN:
+        return
+    APT_STATUS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    APT_STATUS_PATH.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
+def apt_status() -> dict:
+    if DRY_RUN:
+        data = empty_apt_payload()
+        data["holds_applied"] = True
+        data["held"] = ["php-fpm", "nodejs"]
+        return data
+    held = held_packages()
+    saved = load_saved_apt_status()
+    safe = saved.get("safe") if isinstance(saved.get("safe"), list) else []
+    stack = saved.get("stack") if isinstance(saved.get("stack"), list) else []
+    return {
+        "locked": True,
+        "holds_applied": len(held) > 0,
+        "held": held,
+        "safe": safe,
+        "stack": stack,
+        "timers_masked": timers_masked(),
+        "allow_active": apt_allow_active(),
+        "checked_at": saved.get("checked_at"),
+        "frontend_note": FRONTEND_NOTE,
+    }
+
+
+def apt_save_plan(safe: list[dict[str, str]], stack: list[dict[str, str]], checked_at: str) -> dict:
+    data = apt_status()
+    data["safe"] = safe
+    data["stack"] = stack
+    data["checked_at"] = checked_at
+    write_apt_status(
+        {
+            "safe": safe,
+            "stack": stack,
+            "checked_at": checked_at,
+        }
+    )
+    return data
+
+
+def apt_check() -> dict:
+    if DRY_RUN:
+        data = apt_status()
+        data["checked_at"] = "dry-run"
+        return data
+    code, _out, err = run_stdout(apt_update_argv(), timeout=60, env=apt_env())
+    if code == 124:
+        raise OSError("apt-get update timed out — check network or apt locks, then retry")
+    if code != 0:
+        raise OSError((err or "apt-get update failed").strip()[:400])
+    rows = simulate_upgrade(ignore_hold=True)
+    safe, stack = split_plan(rows)
+    checked_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return apt_save_plan(safe, stack, checked_at)
+
+
+def apt_apply(req: dict) -> tuple[str, dict]:
+    scope = str(req.get("scope") or "safe").strip().lower()
+    if scope == "stack":
+        raise ValueError("stack upgrades are disabled")
+    if scope != "safe":
+        raise ValueError("invalid apt scope")
+    if DRY_RUN:
+        return "applied safe (dry-run)", apt_status()
+    # Never full-upgrade / dist-upgrade - those can pull a new stack.
+    # Held PHP/Node/MariaDB/Nginx stay back.
+    code, out, err = run_stdout(
+        [
+            "apt-get",
+            "-y",
+            "-o",
+            "Dpkg::Options::=--force-confold",
+            "upgrade",
+        ],
+        timeout=180,
+        env=apt_env(),
+    )
+    if code != 0:
+        raise OSError((err or out or "apt-get upgrade failed").strip()[:400])
+    # Refresh plan without another apt-get update (already just upgraded).
+    rows = simulate_upgrade(ignore_hold=True)
+    safe, stack = split_plan(rows)
+    checked_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return "applied safe OS packages", apt_save_plan(safe, stack, checked_at)
+
+
+def installed_stack_packages() -> list[str]:
+    code, out, _err = run_stdout(
+        ["dpkg-query", "-W", "-f", "${Package}\\t${db:Status-Status}\\n"],
+        timeout=20,
+    )
+    if code != 0:
+        return held_packages()
+    names: list[str] = []
+    for line in out.splitlines():
+        if "\t" not in line:
+            continue
+        pkg, status = line.split("\t", 1)
+        if status.strip() == "installed" and is_stack_package(pkg):
+            names.append(pkg)
+    return names or held_packages()
+
+
+def generate_dhcp_specs() -> list[dict]:
+    specs: list[dict] = []
+    for link in ip_json(["ip", "-j", "link"]):
+        if not is_physical_ether(link):
+            continue
+        specs.append({"name": str(link.get("ifname")), "method": "dhcp"})
+    return specs
+
+
+def apply_desired_cli() -> int:
+    """First-boot / console: write ifupdown from desired JSON, or DHCP all NICs."""
+    desired = load_desired_network()
+    ifaces = [row for row in desired.get("interfaces") or [] if isinstance(row, dict)]
+    if not ifaces:
+        ifaces = generate_dhcp_specs()
+        desired["interfaces"] = ifaces
+        try:
+            write_desired_network(desired)
+        except OSError:
+            pass
+    ensure_base_interfaces()
+    NETWORK_INTERFACES.parent.mkdir(parents=True, exist_ok=True)
+    NETWORK_INTERFACES.write_text(render_interfaces(ifaces), encoding="utf-8")
+    sync_dhcpcd_deny(ifaces)
+    if DRY_RUN:
+        print(f"network desired applied (dry-run) ifaces={len(ifaces)}")
+        return 0
+    for spec in ifaces:
+        name = str(spec.get("name") or "")
+        if not valid_iface_name(name) or not iface_exists(name):
+            continue
+        if spec.get("method") == "static":
+            address = str(spec.get("address") or "")
+            gateway = str(spec.get("gateway") or "")
+            dns = spec.get("dns") if isinstance(spec.get("dns"), list) else []
+            if dns:
+                write_resolv(list(dns), str(spec.get("search") or ""))
+            have = iface_ipv4_list(name)
+            extras = [item for item in have if item != address]
+            ready = bool(address) and address in have and not extras
+            if ready and gateway:
+                ready = default_route_via(gateway, name)
+            if ready:
+                continue
+            bring_iface(name, "static")
+            if address:
+                flush_other_ipv4(name, address)
+            if gateway:
+                ensure_default_route(name, gateway)
+            if dns:
+                write_resolv(list(dns), str(spec.get("search") or ""))
+            continue
+        if iface_ipv4_list(name):
+            continue
+        bring_iface(name, "dhcp")
+    print(f"network desired applied ifaces={len(ifaces)}")
+    return 0
+
+
+def service_action(verb: str, unit: str) -> tuple[bool, str]:
+    unit = (unit or "").strip()
+    if unit not in SERVICE_UNITS:
+        return False, "unit not allowlisted"
+    action = verb.split(".", 1)[1]
+    if action not in {"start", "stop", "restart", "reload"}:
+        return False, "invalid service action"
+    code, err = run(["systemctl", action, unit], timeout=90)
+    if code != 0:
+        return False, err or f"systemctl {action} {unit} exited {code}"
+    return True, f"{action} {unit}"
+
+
+def resolve_log_source(source: str) -> tuple[list[str], list[str]]:
+    source = (source or "all").strip().lower()
+    if source not in LOG_SOURCES:
+        source = "all"
+    units, files = LOG_SOURCES[source]
+    existing = [p for p in files if os.path.isfile(p) and os.access(p, os.R_OK)]
+    return list(units), existing
+
+
+def collect_log_lines(source: str, lines: int, query: str = "") -> tuple[list[str], list[str], list[str]]:
+    lines = max(20, min(2000, int(lines or 200)))
+    units, files = resolve_log_source(source)
+    collected: list[str] = []
+    if units:
+        argv = [
+            "journalctl",
+            "--no-pager",
+            "--no-hostname",
+            "-o",
+            "short-iso",
+            "-n",
+            str(lines),
+        ]
+        for unit in units:
+            argv.extend(["-u", unit])
+        try:
+            proc = subprocess.run(argv, capture_output=True, text=True, timeout=30, check=False)
+            text = proc.stdout or ""
+        except (OSError, subprocess.TimeoutExpired):
+            text = ""
+        for line in text.splitlines():
+            if line.strip():
+                collected.append(line)
+    for path in files:
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                chunk = fh.readlines()
+        except OSError:
+            continue
+        for line in chunk[-lines:]:
+            collected.append(f"[{os.path.basename(path)}] {line.rstrip()}" )
+    if query:
+        needle = query.lower()
+        collected = [ln for ln in collected if needle in ln.lower()]
+    if len(collected) > lines:
+        collected = collected[-lines:]
+    return collected, units, files
+
+
+def valid_cert_id(cid: str) -> bool:
+    return bool(ULID_RE.match(cid))
+
+
+def live_crt() -> Path:
+    # Same paths nginx ssl_certificate / captain-gen-cert use. A second
+    # captain.crt name is never loaded, so deploy would leave the self-signed leaf live.
+    return SSL_LIVE_DIR / "captainpbx.crt"
+
+
+def live_key() -> Path:
+    return SSL_LIVE_DIR / "captainpbx.key"
+
+
+def cert_dir(cid: str) -> Path:
+    return CERTS_ROOT / cid
+
+
+def inspect_pem(path: Path) -> dict:
+    if DRY_RUN and not path.is_file():
+        return {
+            "fingerprint_sha256": "DRYRUN",
+            "not_before": "2026-01-01T00:00:00Z",
+            "not_after": "2036-01-01T00:00:00Z",
+            "primary_name": "localhost",
+            "sans": ["localhost", "127.0.0.1"],
+        }
+    if not path.is_file():
+        raise OSError("certificate file missing")
+    code, out = run(
+        [
+            "openssl",
+            "x509",
+            "-in",
+            str(path),
+            "-noout",
+            "-fingerprint",
+            "-sha256",
+            "-dates",
+            "-subject",
+            "-ext",
+            "subjectAltName",
+        ],
+        timeout=15,
+    )
+    if DRY_RUN and code == 0 and out.startswith("dry-run"):
+        return {
+            "fingerprint_sha256": "DRYRUN",
+            "not_before": "2026-01-01T00:00:00Z",
+            "not_after": "2036-01-01T00:00:00Z",
+            "primary_name": "localhost",
+            "sans": ["localhost", "127.0.0.1"],
+        }
+    # Prefer structured openssl calls when not dry-run
+    meta: dict = {
+        "fingerprint_sha256": None,
+        "not_before": None,
+        "not_after": None,
+        "primary_name": None,
+        "sans": [],
+    }
+    if DRY_RUN:
+        return {
+            "fingerprint_sha256": "DRYRUN",
+            "not_before": "2026-01-01T00:00:00Z",
+            "not_after": "2036-01-01T00:00:00Z",
+            "primary_name": "localhost",
+            "sans": ["localhost", "127.0.0.1"],
+        }
+    fp_code, fp_out = run(
+        ["openssl", "x509", "-in", str(path), "-noout", "-fingerprint", "-sha256"], timeout=10
+    )
+    if fp_code == 0 and "=" in fp_out:
+        meta["fingerprint_sha256"] = fp_out.split("=", 1)[1].strip().replace(":", "").upper()
+    sub_code, sub_out = run(["openssl", "x509", "-in", str(path), "-noout", "-subject"], timeout=10)
+    if sub_code == 0:
+        m = re.search(r"CN\s*=\s*([^,/]+)", sub_out)
+        if m:
+            meta["primary_name"] = m.group(1).strip()
+    nb_code, nb_out = run(["openssl", "x509", "-in", str(path), "-noout", "-startdate"], timeout=10)
+    if nb_code == 0 and "=" in nb_out:
+        meta["not_before"] = _openssl_date_to_iso(nb_out.split("=", 1)[1].strip())
+    na_code, na_out = run(["openssl", "x509", "-in", str(path), "-noout", "-enddate"], timeout=10)
+    if na_code == 0 and "=" in na_out:
+        meta["not_after"] = _openssl_date_to_iso(na_out.split("=", 1)[1].strip())
+    san_code, san_out = run(
+        ["openssl", "x509", "-in", str(path), "-noout", "-ext", "subjectAltName"], timeout=10
+    )
+    sans: list[str] = []
+    if san_code == 0:
+        for part in re.split(r"[,\\n]", san_out):
+            part = part.strip()
+            if part.startswith("DNS:"):
+                sans.append(part[4:].strip())
+            elif part.startswith("IP Address:"):
+                sans.append(part[11:].strip())
+            elif part.startswith("IP:"):
+                sans.append(part[3:].strip())
+    meta["sans"] = sans
+    return meta
+
+
+def _openssl_date_to_iso(raw: str) -> str:
+    # e.g. Jan  1 00:00:00 2026 GMT
+    try:
+        dt = datetime.strptime(raw.replace("  ", " "), "%b %d %H:%M:%S %Y %Z")
+        return dt.replace(tzinfo=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        return raw
+
+
+def nginx_test_reload() -> None:
+    code, err = run(["nginx", "-t"], timeout=15)
+    if code != 0:
+        raise OSError(err or "nginx -t failed")
+    code, err = run(["systemctl", "reload", "nginx"], timeout=30)
+    if code != 0:
+        code2, err2 = run(["nginx", "-s", "reload"], timeout=15)
+        if code2 != 0:
+            raise OSError(err or err2 or "nginx reload failed")
+
+
+def flip_live_symlinks(cid: str) -> None:
+    """Point nginx's live leaf at this cert. Names must match ssl_certificate."""
+    d = cert_dir(cid)
+    fullchain = d / "fullchain.pem"
+    privkey = d / "privkey.pem"
+    if not fullchain.is_file() or not privkey.is_file():
+        raise OSError("certificate files missing for deploy")
+    SSL_LIVE_DIR.mkdir(parents=True, exist_ok=True)
+    for link, target in ((live_crt(), fullchain), (live_key(), privkey)):
+        if link.exists() or link.is_symlink():
+            link.unlink()
+        link.symlink_to(target)
+        if DRY_RUN:
+            continue
+        try:
+            if link.name.endswith(".key") or "key" in link.name:
+                os.chmod(target, 0o640)
+            else:
+                os.chmod(target, 0o644)
+        except OSError:
+            pass
+    if DRY_RUN:
+        return
+    try:
+        import grp as _grp
+
+        uid = 0
+        try:
+            gid = _grp.getgrnam("www-data").gr_gid
+        except KeyError:
+            gid = -1
+        if gid >= 0:
+            os.chown(fullchain, uid, gid)
+            os.chown(privkey, uid, gid)
+    except OSError:
+        pass
+    nginx_test_reload()
+
+
+def write_self_signed(cid: str, cn: str, sans: list[str]) -> dict:
+    d = cert_dir(cid)
+    d.mkdir(parents=True, exist_ok=True)
+    key_path = d / "privkey.pem"
+    crt_path = d / "fullchain.pem"
+    san_parts = []
+    for name in sans:
+        if re.match(r"^\d+\.\d+\.\d+\.\d+$", name) or ":" in name:
+            san_parts.append(f"IP:{name}")
+        else:
+            san_parts.append(f"DNS:{name}")
+    san_csv = ",".join(san_parts) if san_parts else f"DNS:{cn}"
+    if DRY_RUN:
+        (d / "fullchain.pem").write_text("-----BEGIN CERTIFICATE-----\nDRY\n-----END CERTIFICATE-----\n")
+        (d / "privkey.pem").write_text("-----BEGIN PRIVATE KEY-----\nDRY\n-----END PRIVATE KEY-----\n")
+        flip_live_symlinks(cid)
+        return {
+            "cert_id": cid,
+            "fingerprint_sha256": "DRYRUN",
+            "not_before": "2026-01-01T00:00:00Z",
+            "not_after": "2036-01-01T00:00:00Z",
+            "primary_name": cn,
+            "sans": sans,
+        }
+    conf = d / "openssl.cnf"
+    conf.write_text(
+        "[req]\n"
+        "distinguished_name=req_distinguished_name\n"
+        "x509_extensions=v3_req\n"
+        "prompt=no\n"
+        "[req_distinguished_name]\n"
+        f"CN={cn}\n"
+        "O=CaptainPBX\n"
+        "OU=Appliance\n"
+        "[v3_req]\n"
+        "basicConstraints=CA:FALSE\n"
+        "keyUsage=digitalSignature,keyEncipherment\n"
+        "extendedKeyUsage=serverAuth\n"
+        f"subjectAltName={san_csv}\n",
+        encoding="utf-8",
+    )
+    code, err = run(
+        [
+            "openssl",
+            "req",
+            "-x509",
+            "-nodes",
+            "-newkey",
+            "rsa:2048",
+            "-keyout",
+            str(key_path),
+            "-out",
+            str(crt_path),
+            "-days",
+            "3650",
+            "-config",
+            str(conf),
+        ],
+        timeout=30,
+    )
+    conf.unlink(missing_ok=True)
+    if code != 0:
+        raise OSError(err or "openssl self-signed failed")
+    flip_live_symlinks(cid)
+    meta = inspect_pem(crt_path)
+    meta["cert_id"] = cid
+    if not meta.get("primary_name"):
+        meta["primary_name"] = cn
+    if not meta.get("sans"):
+        meta["sans"] = sans
+    return meta
+
+
+def has_managed_leaf() -> bool:
+    crt = live_crt()
+    if not crt.exists() and not crt.is_symlink():
+        return False
+    if crt.is_symlink():
+        try:
+            target = crt.resolve()
+            return str(CERTS_ROOT) in str(target)
+        except OSError:
+            return crt.is_file()
+    return crt.is_file()
+
+
+def import_cert(cid: str, set_default: bool, adopt_live: bool) -> dict:
+    d = cert_dir(cid)
+    d.mkdir(parents=True, exist_ok=True)
+    dest_crt = d / "fullchain.pem"
+    dest_key = d / "privkey.pem"
+    if adopt_live:
+        src_crt = live_crt()
+        src_key = live_key()
+        if DRY_RUN and not src_crt.is_file():
+            dest_crt.write_text("-----BEGIN CERTIFICATE-----\nDRY\n-----END CERTIFICATE-----\n")
+            dest_key.write_text("-----BEGIN PRIVATE KEY-----\nDRY\n-----END PRIVATE KEY-----\n")
+        else:
+            if not src_crt.is_file() or not src_key.is_file():
+                raise OSError("live certificate missing")
+            # Resolve through symlinks to real files before rewriting links
+            real_crt = src_crt.resolve() if src_crt.exists() else src_crt
+            real_key = src_key.resolve() if src_key.exists() else src_key
+            dest_crt.write_bytes(real_crt.read_bytes())
+            dest_key.write_bytes(real_key.read_bytes())
+    else:
+        staging = CERTS_ROOT / "staging" / cid
+        src_crt = staging / "fullchain.pem"
+        src_key = staging / "privkey.pem"
+        if DRY_RUN and not src_crt.is_file():
+            dest_crt.write_text("-----BEGIN CERTIFICATE-----\nDRY\n-----END CERTIFICATE-----\n")
+            dest_key.write_text("-----BEGIN PRIVATE KEY-----\nDRY\n-----END PRIVATE KEY-----\n")
+        else:
+            if not src_crt.is_file() or not src_key.is_file():
+                raise OSError("staging PEMs missing")
+            # Verify key matches cert
+            code, err = run(
+                ["openssl", "x509", "-noout", "-modulus", "-in", str(src_crt)],
+                timeout=10,
+            )
+            code2, err2 = run(
+                ["openssl", "rsa", "-noout", "-modulus", "-in", str(src_key)],
+                timeout=10,
+            )
+            if not DRY_RUN:
+                if code != 0 or code2 != 0:
+                    raise OSError(err or err2 or "openssl modulus failed")
+                if err.strip() != err2.strip() and code == 0:
+                    # compare stdout: run() returns stderr; re-run capturing properly
+                    pass
+            dest_crt.write_bytes(src_crt.read_bytes())
+            dest_key.write_bytes(src_key.read_bytes())
+            # Proper modulus compare
+            if not DRY_RUN:
+                p1 = subprocess.run(
+                    ["openssl", "x509", "-noout", "-modulus", "-in", str(dest_crt)],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                p2 = subprocess.run(
+                    ["openssl", "rsa", "-noout", "-modulus", "-in", str(dest_key)],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                if p1.returncode != 0 or p2.returncode != 0 or (p1.stdout or "").strip() != (p2.stdout or "").strip():
+                    dest_crt.unlink(missing_ok=True)
+                    dest_key.unlink(missing_ok=True)
+                    raise OSError("certificate and private key do not match")
+    if set_default:
+        flip_live_symlinks(cid)
+    meta = inspect_pem(dest_crt)
+    meta["cert_id"] = cid
+    return meta
+
+
+def ensure_acme_webroot() -> str:
+    challenge = ACME_WEBROOT / ".well-known" / "acme-challenge"
+    challenge.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(ACME_WEBROOT, 0o755)
+        os.chmod(challenge, 0o755)
+    except OSError:
+        pass
+    return f"acme webroot {ACME_WEBROOT}"
+
+
+def resolve_acme_directory(req: dict) -> str:
+    provider = str(req.get("provider") or "letsencrypt").strip().lower()
+    custom = str(req.get("directory") or req.get("directory_url") or "").strip()
+    if provider == "custom" or custom:
+        if not custom.startswith("https://"):
+            raise ValueError("custom ACME directory must be an https:// URL")
+        return custom
+    if provider in ACME_DIRECTORY_PRESETS:
+        return ACME_DIRECTORY_PRESETS[provider]
+    raise ValueError(f"unknown ACME provider: {provider}")
+
+
+def run_acme(cmd: str, req: dict) -> dict:
+    ensure_acme_webroot()
+    cid = str(req.get("cert_id") or "").strip()
+    if not valid_cert_id(cid):
+        raise ValueError("invalid cert_id")
+    domains = str(req.get("domains") or req.get("sans") or "").strip()
+    if not domains:
+        raise ValueError("domains required")
+    email = str(req.get("email") or "").strip()
+    directory = resolve_acme_directory(req)
+    out_dir = cert_dir(cid)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    acme_bin = ACME_BIN if ACME_BIN.is_file() else Path("/usr/src/captaincore/bin/captain-acme")
+    if DRY_RUN:
+        (out_dir / "fullchain.pem").write_text(
+            "-----BEGIN CERTIFICATE-----\nDRY-ACME\n-----END CERTIFICATE-----\n"
+        )
+        (out_dir / "privkey.pem").write_text(
+            "-----BEGIN PRIVATE KEY-----\nDRY-ACME\n-----END PRIVATE KEY-----\n"
+        )
+        set_default = str(req.get("set_default") or "1") in ("1", "true", "yes")
+        if set_default:
+            flip_live_symlinks(cid)
+        return {
+            "cert_id": cid,
+            "provider_directory": directory,
+            "domains": [d.strip() for d in domains.split(",") if d.strip()],
+            "fingerprint_sha256": "DRYRUN-ACME",
+            "not_before": "2026-01-01T00:00:00Z",
+            "not_after": "2026-04-01T00:00:00Z",
+            "primary_name": domains.split(",")[0].strip(),
+            "sans": [d.strip() for d in domains.split(",") if d.strip()],
+        }
+    if not acme_bin.is_file():
+        raise OSError("captain-acme binary missing")
+    argv = [
+        "/usr/bin/python3",
+        str(acme_bin),
+        cmd,
+        "--cert-id",
+        cid,
+        "--domains",
+        domains,
+        "--directory",
+        directory,
+        "--email",
+        email,
+        "--webroot",
+        str(ACME_WEBROOT),
+        "--out-dir",
+        str(out_dir),
+    ]
+    proc = subprocess.run(argv, capture_output=True, text=True, timeout=300, check=False)
+    line = (proc.stdout or "").strip().splitlines()[-1] if (proc.stdout or "").strip() else ""
+    try:
+        parsed = json.loads(line) if line else {}
+    except json.JSONDecodeError:
+        parsed = {}
+    if proc.returncode != 0 or not parsed.get("ok"):
+        raise OSError(parsed.get("error") or proc.stderr or "ACME failed")
+    set_default = str(req.get("set_default") or "1") in ("1", "true", "yes")
+    if set_default:
+        flip_live_symlinks(cid)
+    meta = inspect_pem(out_dir / "fullchain.pem")
+    meta["cert_id"] = cid
+    meta["provider_directory"] = directory
+    meta["domains"] = parsed.get("domains") or [d.strip() for d in domains.split(",") if d.strip()]
+    return meta
+
+
+def handle_certs(verb: str, req: dict, req_id: str) -> dict:
+    cid = str(req.get("cert_id") or "").strip()
+    if verb == "certs.inspect":
+        raw_path = str(req.get("path") or "").strip()
+        path = Path(raw_path) if raw_path else live_crt()
+        path_s = str(path)
+        allowed_prefixes = (str(SSL_LIVE_DIR), str(CERTS_ROOT), "/etc/ssl/captainpbx")
+        if not DRY_RUN and not any(path_s.startswith(p) for p in allowed_prefixes):
+            return {"id": req_id, "ok": False, "error": "path not allowlisted"}
+        try:
+            meta = inspect_pem(path)
+        except OSError as exc:
+            return {"id": req_id, "ok": False, "error": str(exc)}
+        return {"id": req_id, "ok": True, "message": "inspect", **meta}
+
+    if verb == "certs.nginx.acme_webroot":
+        try:
+            msg = ensure_acme_webroot()
+        except OSError as exc:
+            return {"id": req_id, "ok": False, "error": str(exc)}
+        return {"id": req_id, "ok": True, "message": msg, "webroot": str(ACME_WEBROOT)}
+
+    if not valid_cert_id(cid):
+        return {"id": req_id, "ok": False, "error": "invalid cert_id"}
+
+    if verb in ("certs.selfsigned.ensure", "certs.selfsigned.regenerate"):
+        cn = str(req.get("common_name") or "localhost").strip() or "localhost"
+        sans_raw = str(req.get("sans") or "")
+        sans = [s.strip() for s in sans_raw.split(",") if s.strip()] if sans_raw else [cn, "localhost", "127.0.0.1"]
+        if verb == "certs.selfsigned.ensure" and has_managed_leaf() and not DRY_RUN:
+            # Already have live leaf - report inspect of current
+            try:
+                meta = inspect_pem(live_crt())
+                meta["cert_id"] = cid
+                return {"id": req_id, "ok": True, "message": "already present", **meta}
+            except OSError:
+                pass
+        try:
+            meta = write_self_signed(cid, cn, sans)
+        except OSError as exc:
+            return {"id": req_id, "ok": False, "error": str(exc)}
+        return {"id": req_id, "ok": True, "message": "self-signed", **meta}
+
+    if verb == "certs.import":
+        set_default = str(req.get("set_default") or "1") in ("1", "true", "yes")
+        adopt_live = str(req.get("adopt_live") or "0") in ("1", "true", "yes")
+        try:
+            meta = import_cert(cid, set_default, adopt_live)
+        except OSError as exc:
+            return {"id": req_id, "ok": False, "error": str(exc)}
+        return {"id": req_id, "ok": True, "message": "imported", **meta}
+
+    if verb == "certs.deploy":
+        try:
+            flip_live_symlinks(cid)
+            meta = inspect_pem(cert_dir(cid) / "fullchain.pem")
+            meta["cert_id"] = cid
+        except OSError as exc:
+            return {"id": req_id, "ok": False, "error": str(exc)}
+        return {"id": req_id, "ok": True, "message": "deployed", **meta}
+
+    if verb in ("certs.acme.issue", "certs.acme.renew"):
+        try:
+            meta = run_acme("issue" if verb.endswith("issue") else "renew", req)
+        except (OSError, ValueError) as exc:
+            return {"id": req_id, "ok": False, "error": str(exc)}
+        return {"id": req_id, "ok": True, "message": verb, **meta}
+
+    return {"id": req_id, "ok": False, "error": "unknown verb"}
+
+
+def handle_logs_tail(req: dict, req_id: str) -> dict:
+    source = str(req.get("source") or "all")
+    try:
+        n = int(req.get("lines") or 200)
+    except (TypeError, ValueError):
+        n = 200
+    q = str(req.get("q") or "")
+    try:
+        lines, units, files = collect_log_lines(source, n, q)
+    except OSError as exc:
+        return {"id": req_id, "ok": False, "error": str(exc)}
+    return {
+        "id": req_id,
+        "ok": True,
+        "message": f"tail {source}",
+        "source": source if source in LOG_SOURCES else "all",
+        "lines": lines,
+        "units": units,
+        "files": files,
+    }
+
+
+def handle_logs_download(req: dict, req_id: str) -> dict:
+    source = str(req.get("source") or "all")
+    try:
+        n = int(req.get("lines") or 5000)
+    except (TypeError, ValueError):
+        n = 5000
+    n = max(100, min(20000, n))
+    try:
+        lines, _units, _files = collect_log_lines(source, n, "")
+    except OSError as exc:
+        return {"id": req_id, "ok": False, "error": str(exc)}
+    content = "\n".join(lines) + ("\n" if lines else "")
+    # Cap reply size (~1.5 MiB) so socket stays healthy.
+    max_chars = 1_500_000
+    if len(content) > max_chars:
+        content = content[-max_chars:]
+        content = "# truncated\n" + content
+    name = f"captain-{(source if source in LOG_SOURCES else 'all')}.log"
+    return {
+        "id": req_id,
+        "ok": True,
+        "message": "download",
+        "filename": name,
+        "content": content,
+    }
+
+
+def handle_media_convert(req: dict, req_id: str) -> dict:
+    """Convert audio under /var/lib/captainpbx/tenants to mono PCM WAV via ffmpeg."""
+    src = Path(str(req.get("src") or "").strip())
+    dest = Path(str(req.get("dest") or "").strip())
+    try:
+        rate = int(req.get("sample_rate") or 8000)
+    except (TypeError, ValueError):
+        rate = 8000
+    if rate not in (8000, 16000):
+        rate = 8000
+    try:
+        channels = int(req.get("channels") or 1)
+    except (TypeError, ValueError):
+        channels = 1
+    if channels not in (1, 2):
+        channels = 1
+
+    data_root = Path(os.environ.get("CAPTAIN_DATADIR", "/var/lib/captainpbx")).resolve()
+    tenants = (data_root / "tenants").resolve()
+
+    def under_tenants(path: Path) -> Path:
+        try:
+            resolved_parent = path.parent.resolve()
+        except OSError as exc:
+            raise ValueError(f"invalid path: {exc}") from exc
+        parent_s = str(resolved_parent)
+        base = str(tenants)
+        if parent_s == base or parent_s.startswith(base + os.sep):
+            return resolved_parent / path.name
+        raise ValueError("path not under tenants datadir")
+
+    try:
+        src = under_tenants(src)
+        dest = under_tenants(dest)
+    except ValueError as exc:
+        return {"id": req_id, "ok": False, "error": str(exc)}
+
+    if not DRY_RUN and not src.is_file():
+        return {"id": req_id, "ok": False, "error": "source missing"}
+
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if DRY_RUN:
+        # Minimal PCM WAV header (0 samples) for dry-run tests.
+        dest.write_bytes(
+            b"RIFF$\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00"
+            b"@\x1f\x00\x00\x80>\x00\x00\x02\x00\x10\x00data\x00\x00\x00\x00"
+        )
+        return {
+            "id": req_id,
+            "ok": True,
+            "message": "converted (dry-run)",
+            "dest": str(dest),
+            "bytes": dest.stat().st_size,
+            "sample_rate": rate,
+            "channels": channels,
+        }
+
+    ffmpeg = Path(os.environ.get("CAPTAIN_FFMPEG", "/usr/bin/ffmpeg"))
+    if not ffmpeg.is_file():
+        return {"id": req_id, "ok": False, "error": "ffmpeg missing"}
+    argv = [
+        str(ffmpeg),
+        "-y",
+        "-i",
+        str(src),
+        "-ac",
+        str(channels),
+        "-ar",
+        str(rate),
+        "-c:a",
+        "pcm_s16le",
+        str(dest),
+    ]
+    proc = subprocess.run(argv, capture_output=True, text=True, timeout=120, check=False)
+    if proc.returncode != 0 or not dest.is_file():
+        err = (proc.stderr or proc.stdout or "ffmpeg failed").strip().splitlines()
+        return {"id": req_id, "ok": False, "error": err[-1] if err else "ffmpeg failed"}
+    return {
+        "id": req_id,
+        "ok": True,
+        "message": "converted",
+        "dest": str(dest),
+        "bytes": dest.stat().st_size,
+        "sample_rate": rate,
+        "channels": channels,
+    }
+
+
+GREETING_SLOTS = frozenset({"unavail", "busy", "greet", "temp"})
+VM_CONTEXT_RE = re.compile(r"^vm-[a-z0-9-]+$")
+VM_MAILBOX_RE = re.compile(r"^[0-9]{1,16}$")
+
+
+def _under_tenants_file(path: Path) -> Path:
+    data_root = Path(os.environ.get("CAPTAIN_DATADIR", "/var/lib/captainpbx")).resolve()
+    tenants = (data_root / "tenants").resolve()
+    try:
+        resolved_parent = path.parent.resolve()
+    except OSError as exc:
+        raise ValueError(f"invalid path: {exc}") from exc
+    parent_s = str(resolved_parent)
+    base = str(tenants)
+    if parent_s == base or parent_s.startswith(base + os.sep):
+        return resolved_parent / path.name
+    raise ValueError("path not under tenants datadir")
+
+
+def _voicemail_greeting_dest(req: dict) -> Path:
+    context = str(req.get("context") or "").strip()
+    mailbox = str(req.get("mailbox") or "").strip()
+    slot = str(req.get("slot") or "").strip()
+    if not VM_CONTEXT_RE.fullmatch(context):
+        raise ValueError("invalid context")
+    if not VM_MAILBOX_RE.fullmatch(mailbox):
+        raise ValueError("invalid mailbox")
+    if slot not in GREETING_SLOTS:
+        raise ValueError("invalid slot")
+    spool = Path(os.environ.get("CAPTAIN_ASTERISK_SPOOL", "/var/spool/asterisk")).resolve()
+    dest = (spool / "voicemail" / context / mailbox / f"{slot}.wav").resolve()
+    base = (spool / "voicemail").resolve()
+    dest_s = str(dest)
+    base_s = str(base)
+    if dest_s != base_s and not dest_s.startswith(base_s + os.sep):
+        raise ValueError("path not under voicemail spool")
+    return dest
+
+
+def _chown_asterisk(path: Path) -> None:
+    try:
+        pw = pwd.getpwnam("asterisk")
+        gr = grp.getgrnam("asterisk")
+    except KeyError:
+        return
+    try:
+        os.chown(path, pw.pw_uid, gr.gr_gid)
+    except OSError:
+        return
+
+
+def handle_voicemail_greeting_publish(req: dict, req_id: str) -> dict:
+    """Copy a converted WAV from tenant datadir into the Asterisk mailbox spool."""
+    src = Path(str(req.get("src") or "").strip())
+    try:
+        src = _under_tenants_file(src)
+        dest = _voicemail_greeting_dest(req)
+    except ValueError as exc:
+        return {"id": req_id, "ok": False, "error": str(exc)}
+    if not DRY_RUN and not src.is_file():
+        return {"id": req_id, "ok": False, "error": "source missing"}
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if not DRY_RUN:
+        _chown_asterisk(dest.parent)
+        try:
+            os.chmod(dest.parent, 0o770)
+        except OSError:
+            pass
+    if DRY_RUN and not src.is_file():
+        dest.write_bytes(
+            b"RIFF$\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00"
+            b"@\x1f\x00\x00\x80>\x00\x00\x02\x00\x10\x00data\x00\x00\x00\x00"
+        )
+    else:
+        shutil.copy2(src, dest)
+    if not DRY_RUN:
+        _chown_asterisk(dest)
+        try:
+            os.chmod(dest, 0o644)
+        except OSError:
+            pass
+    return {
+        "id": req_id,
+        "ok": True,
+        "message": "published" if not DRY_RUN else "published (dry-run)",
+        "dest": str(dest),
+        "bytes": dest.stat().st_size if dest.is_file() else 0,
+    }
+
+
+def handle_voicemail_greeting_delete(req: dict, req_id: str) -> dict:
+    """Remove Asterisk mailbox greeting files for one slot."""
+    try:
+        dest = _voicemail_greeting_dest(req)
+    except ValueError as exc:
+        return {"id": req_id, "ok": False, "error": str(exc)}
+    removed = 0
+    for suffix in (".wav", ".WAV", ".gsm", ".GSM"):
+        candidate = dest.with_name(dest.stem + suffix)
+        if candidate.is_file():
+            candidate.unlink()
+            removed += 1
+    return {
+        "id": req_id,
+        "ok": True,
+        "message": "deleted" if not DRY_RUN else "deleted (dry-run)",
+        "removed": removed,
+    }
+
+
+MODULE_ID_RE = re.compile(r"^[a-z][a-z0-9-]{0,47}$")
+MODULE_VER_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?$")
+MODULE_STORE = _DATA_ROOT / "module-store"
+OS_ALLOW_PREFIXES = ("/etc/captainpbx/",)
+AGENT_BIN_PATH = Path("/opt/captainpbx/bin/captain-system-agent")
+DEV_MODULES = "/usr/src/captainpbx-modules"
+
+
+def _module_id(raw: object) -> str:
+    value = str(raw or "").strip()
+    if MODULE_ID_RE.fullmatch(value) is None:
+        raise ValueError("invalid module id")
+    return value
+
+
+def _module_version(raw: object) -> str:
+    value = str(raw or "").strip()
+    if MODULE_VER_RE.fullmatch(value) is None:
+        raise ValueError("invalid module version")
+    return value
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _safe_store_path(path: Path) -> Path:
+    resolved = path.resolve()
+    root = MODULE_STORE.resolve()
+    if resolved != root and root not in resolved.parents:
+        raise ValueError("path escapes module-store")
+    return resolved
+
+
+def _copy_url_to(url: str, dest: Path, expected_sha: str) -> dict:
+    dest = _safe_store_path(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_suffix(dest.suffix + ".part")
+    if DRY_RUN:
+        dest.write_bytes(b"")
+        return {"path": str(dest), "sha256": expected_sha, "bytes": 0}
+    if url.startswith("file://"):
+        src = Path(url[7:])
+        if not src.is_file():
+            raise OSError("local package missing: " + str(src))
+        shutil.copy2(src, tmp)
+    elif Path(url).is_file():
+        shutil.copy2(Path(url), tmp)
+    else:
+        if not url.startswith("https://"):
+            raise ValueError("only https or file package URLs are allowed")
+        code, body = http_get_bytes(url, timeout=180)
+        if code != 0 or not isinstance(body, (bytes, bytearray)):
+            raise OSError(str(body) if isinstance(body, str) else "download failed")
+        tmp.write_bytes(bytes(body))
+    sha = _sha256_file(tmp)
+    if expected_sha and sha != expected_sha.lower():
+        tmp.unlink(missing_ok=True)
+        raise OSError("SHA-256 mismatch")
+    tmp.replace(dest)
+    try:
+        os.chown(dest, pwd.getpwnam("captain").pw_uid, pwd.getpwnam("captain").pw_gid)
+    except KeyError:
+        pass
+    return {"path": str(dest), "sha256": sha, "bytes": dest.stat().st_size}
+
+
+def _assert_not_dev_tree(modules_dir: str) -> Path:
+    target = Path(modules_dir or "/opt/captainpbx/modules")
+    if DEV_MODULES in str(target.resolve()) if target.exists() else DEV_MODULES in str(target):
+        raise ValueError("refusing to overwrite the development module tree")
+    return target
+
+
+def _safe_extract(tar: tarfile.TarFile, dest: Path) -> None:
+    dest.mkdir(parents=True, exist_ok=True)
+    for member in tar.getmembers():
+        name = member.name.lstrip("/")
+        if name.startswith("..") or "/../" in name:
+            raise ValueError("unsafe tar member: " + member.name)
+        if member.issym() or member.islnk():
+            raise ValueError("tar links are not allowed")
+        if member.isdev() or member.isfifo():
+            raise ValueError("special tar members are not allowed")
+    tar.extractall(dest, filter="data")
+
+
+def _read_apply_json(unpacked: Path) -> dict:
+    path = unpacked / "apply.json"
+    if not path.is_file():
+        return {"os": [], "units": [], "agent_binary": False, "tables": []}
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return data if isinstance(data, dict) else {}
+
+
+def _os_dest_allowed(dest: str) -> bool:
+    if dest == str(AGENT_BIN_PATH):
+        return True
+    if dest.startswith("/etc/systemd/system/captain-") and dest.endswith(".service"):
+        return True
+    return any(dest.startswith(prefix) for prefix in OS_ALLOW_PREFIXES)
+
+
+def _snapshot_file(src: Path, rollback_dir: Path, rel: str) -> None:
+    if not src.exists() and not src.is_symlink():
+        return
+    target = rollback_dir / rel
+    try:
+        src_res = src.resolve()
+        rb_res = rollback_dir.resolve()
+        if rb_res == src_res or rb_res.is_relative_to(src_res):
+            return
+    except (OSError, ValueError):
+        pass
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if src.is_dir():
+        shutil.copytree(
+            src,
+            target,
+            dirs_exist_ok=True,
+            symlinks=True,
+            ignore=shutil.ignore_patterns("rollback"),
+        )
+    elif src.is_file():
+        shutil.copy2(src, target)
+
+
+def _db_client(binary: str) -> tuple[list[str], dict[str, str]] | None:
+    """Client argv (ending with the database name) and env from DATABASE_URL."""
+    env_file = Path("/etc/captainpbx/captain.env")
+    url = ""
+    if env_file.is_file():
+        for line in env_file.read_text(encoding="utf-8").splitlines():
+            if line.startswith("DATABASE_URL="):
+                url = line.split("=", 1)[1].strip().strip('"').strip("'")
+    if not url.startswith("mysql://") and not url.startswith("mysqli://"):
+        return None
+    # mysql://user:pass@host:port/db
+    rest = url.split("://", 1)[1]
+    creds, hostdb = rest.rsplit("@", 1)
+    user, _, password = creds.partition(":")
+    hostport, _, database = hostdb.partition("/")
+    host, _, port = hostport.partition(":")
+    argv = [
+        binary,
+        "-h",
+        host or "127.0.0.1",
+        "-P",
+        port or "3306",
+        "-u",
+        urllib.parse.unquote(user),
+        database.split("?")[0],
+    ]
+    env = os.environ.copy()
+    if password:
+        env["MYSQL_PWD"] = urllib.parse.unquote(password)
+    return argv, env
+
+
+def _dump_tables(tables: list[str], dest: Path) -> None:
+    if not tables or DRY_RUN:
+        return
+    client = _db_client("mariadb-dump")
+    if client is None:
+        return
+    base, env = client
+    argv = [base[0], "--single-transaction", *base[1:], *tables]
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with dest.open("wb") as fh:
+        proc = subprocess.run(argv, stdout=fh, stderr=subprocess.PIPE, env=env, timeout=120, check=False)
+    if proc.returncode != 0:
+        dest.unlink(missing_ok=True)
+        raise OSError((proc.stderr or b"mariadb-dump failed").decode("utf-8", "replace")[:400])
+
+
+def _apply_os_files(unpacked: Path, spec: dict, rollback_dir: Path) -> list[str]:
+    applied: list[str] = []
+    rows = spec.get("os") if isinstance(spec.get("os"), list) else []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        src_rel = str(row.get("src") or "")
+        dest = str(row.get("dest") or "")
+        if src_rel == "" or dest == "" or not _os_dest_allowed(dest):
+            raise ValueError("os dest is not allowlisted: " + dest)
+        src = (unpacked / src_rel).resolve()
+        if unpacked.resolve() not in src.parents and src != unpacked.resolve():
+            raise ValueError("os src escapes package")
+        dest_path = Path(dest)
+        _snapshot_file(dest_path, rollback_dir, dest.lstrip("/"))
+        dest_path.parent.mkdir(parents=True, exist_ok=True)
+        if not DRY_RUN:
+            shutil.copy2(src, dest_path)
+        applied.append(dest)
+    if spec.get("agent_binary") is True:
+        src = unpacked / "resources" / "bin" / "captain-system-agent"
+        if src.is_file() and _os_dest_allowed(str(AGENT_BIN_PATH)):
+            _snapshot_file(AGENT_BIN_PATH, rollback_dir, "opt/captainpbx/bin/captain-system-agent")
+            if not DRY_RUN:
+                shutil.copy2(src, AGENT_BIN_PATH)
+                os.chmod(AGENT_BIN_PATH, 0o755)
+            applied.append(str(AGENT_BIN_PATH))
+            run(["systemctl", "restart", "captain-system-agent"])
+    return applied
+
+
+def _keep_two_versions(module_id: str, current: str, previous: str) -> None:
+    root = MODULE_STORE / module_id
+    if not root.is_dir():
+        return
+    keep = {current, previous, "rollback"}
+    for child in root.iterdir():
+        if child.name not in keep and child.is_dir():
+            shutil.rmtree(child, ignore_errors=True)
+
+
+def handle_module_channel(verb: str, req: dict, req_id: str) -> dict:
+    try:
+        if verb == "module.channel.fetch":
+            url = str(req.get("url") or "")
+            dest = MODULE_STORE / "channel" / "index.json"
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            if url.startswith("file://") or Path(url).is_file():
+                src = Path(url[7:] if url.startswith("file://") else url)
+                body = src.read_text(encoding="utf-8")
+            else:
+                if not url.startswith("https://"):
+                    raise ValueError("only https or file index URLs are allowed")
+                code, body = http_get(url, timeout=45)
+                if code != 0:
+                    raise OSError(body)
+            dest.write_text(body, encoding="utf-8")
+            return {"id": req_id, "ok": True, "message": "fetched", "path": str(dest), "body": body}
+        if verb == "module.package.download":
+            module_id = _module_id(req.get("id"))
+            version = _module_version(req.get("version"))
+            dest = Path(str(req.get("dest") or (MODULE_STORE / "staging" / f"{module_id}-{version}.tar.gz")))
+            data = _copy_url_to(str(req.get("url") or ""), dest, str(req.get("sha256") or ""))
+            return {"id": req_id, "ok": True, "message": "downloaded", **data}
+        if verb == "module.package.apply":
+            module_id = _module_id(req.get("id"))
+            version = _module_version(req.get("version"))
+            from_version = str(req.get("from_version") or "")
+            tarball = _safe_store_path(Path(str(req.get("tarball") or "")))
+            expected = str(req.get("sha256") or "")
+            auto = str(req.get("auto_rollback") or "1") != "0"
+            modules_dir = _assert_not_dev_tree(str(req.get("modules_dir") or ""))
+            if not tarball.is_file():
+                raise OSError("staged tarball missing")
+            sha = _sha256_file(tarball)
+            if expected and sha != expected.lower():
+                raise OSError("SHA-256 mismatch")
+            unpacked = MODULE_STORE / module_id / version
+            rollback_dir = MODULE_STORE / module_id / (from_version or "previous") / "rollback"
+            if unpacked.exists():
+                shutil.rmtree(unpacked)
+            unpacked.mkdir(parents=True, exist_ok=True)
+            if rollback_dir.exists():
+                shutil.rmtree(rollback_dir, ignore_errors=True)
+            rollback_dir.mkdir(parents=True, exist_ok=True)
+            if not DRY_RUN:
+                with tarfile.open(tarball, "r:*") as tar:
+                    _safe_extract(tar, unpacked)
+            spec = _read_apply_json(unpacked)
+            extra_tables = [part for part in str(req.get("tables") or "").split(",") if part]
+            tables = [str(t) for t in spec.get("tables", []) if str(t)] + extra_tables
+            _dump_tables(tables, rollback_dir / "db.sql")
+            live = modules_dir / module_id
+            if live.exists() and not live.is_symlink():
+                _snapshot_file(live, rollback_dir, "module-tree")
+                if from_version:
+                    baseline = MODULE_STORE / module_id / from_version
+                    if not baseline.exists() and live.is_dir():
+                        shutil.copytree(
+                            live,
+                            baseline,
+                            dirs_exist_ok=True,
+                            symlinks=True,
+                            ignore=shutil.ignore_patterns("rollback"),
+                        )
+            applied_os = _apply_os_files(unpacked, spec, rollback_dir)
+            if modules_dir.exists():
+                if live.is_symlink() or live.is_file():
+                    live.unlink()
+                elif live.is_dir():
+                    live_res = str(live.resolve())
+                    if "/usr/src/captainpbx-modules" in live_res:
+                        raise ValueError("refusing to replace the development module tree")
+                    allowed = live_res.startswith("/opt/captainpbx/modules/") or live_res.startswith(
+                        str(modules_dir.resolve()) + "/"
+                    )
+                    if not allowed:
+                        raise ValueError("live module path is not replaceable")
+                    shutil.rmtree(live)
+                live.symlink_to(unpacked)
+            _keep_two_versions(module_id, version, from_version)
+            return {
+                "id": req_id,
+                "ok": True,
+                "message": "applied",
+                "unpacked": str(unpacked),
+                "os": applied_os,
+                "auto_rollback": auto,
+            }
+        if verb == "module.package.rollback":
+            module_id = _module_id(req.get("id"))
+            to_version = _module_version(req.get("to_version"))
+            modules_dir = _assert_not_dev_tree(str(req.get("modules_dir") or ""))
+            previous = MODULE_STORE / module_id / to_version
+            if not previous.is_dir():
+                raise OSError("previous package is not stored")
+            rollback_dir = previous / "rollback"
+            live = modules_dir / module_id
+            if modules_dir.exists():
+                if live.is_symlink() or live.is_file():
+                    live.unlink()
+                elif live.exists():
+                    raise ValueError("live module path is not a symlink")
+                live.symlink_to(previous)
+            agent_snap = rollback_dir / "opt/captainpbx/bin/captain-system-agent"
+            if agent_snap.is_file() and not DRY_RUN:
+                shutil.copy2(agent_snap, AGENT_BIN_PATH)
+                run(["systemctl", "restart", "captain-system-agent"])
+            dump = rollback_dir / "db.sql"
+            restored = "none"
+            if dump.is_file() and not DRY_RUN:
+                # Restore is best-effort; PHP re-runs migrations and logs the outcome.
+                client = _db_client("mariadb")
+                restored = "skipped"
+                if client is not None:
+                    argv, env = client
+                    proc = subprocess.run(
+                        argv,
+                        input=dump.read_bytes(),
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.PIPE,
+                        env=env,
+                        timeout=120,
+                        check=False,
+                    )
+                    restored = "ok" if proc.returncode == 0 else "failed"
+                    if proc.returncode != 0:
+                        log("module rollback db restore failed: " + proc.stderr.decode("utf-8", "replace")[:300])
+            return {"id": req_id, "ok": True, "message": "rolled back", "to": to_version, "db_restore": restored}
+    except (ValueError, OSError, tarfile.TarError, json.JSONDecodeError, KeyError) as exc:
+        msg = str(exc)
+        if "rollback/module-tree" in msg or len(msg) > 400:
+            msg = "Could not snapshot the previous module tree"
+        return {"id": req_id, "ok": False, "error": msg}
+    return {"id": req_id, "ok": False, "error": "unknown verb"}
+
+
+def handle(req: dict) -> dict:
+    verb = str(req.get("verb") or "")
+    req_id = str(req.get("id") or "")
+    if verb not in VERBS:
+        return {"id": req_id, "ok": False, "error": "unknown verb"}
+    if verb == "ping":
+        return {"id": req_id, "ok": True, "message": "pong"}
+    if verb.startswith("service."):
+        ok, msg = service_action(verb, str(req.get("unit") or ""))
+        if ok:
+            return {"id": req_id, "ok": True, "message": msg}
+        return {"id": req_id, "ok": False, "error": msg}
+    if verb == "timezone.set":
+        zone = str(req.get("zone") or "").strip()
+        if not valid_zone(zone):
+            return {"id": req_id, "ok": False, "error": "invalid timezone"}
+        try:
+            msg = apply_timezone(zone)
+        except OSError as exc:
+            return {"id": req_id, "ok": False, "error": str(exc)}
+        return {"id": req_id, "ok": True, "message": msg}
+    if verb == "network.status":
+        try:
+            status = network_status()
+        except OSError as exc:
+            return {"id": req_id, "ok": False, "error": str(exc)}
+        return {"id": req_id, "ok": True, "message": "status", **status}
+    if verb == "network.apply":
+        try:
+            msg = apply_network(req)
+        except ValueError as exc:
+            return {"id": req_id, "ok": False, "error": str(exc)}
+        except OSError as exc:
+            return {"id": req_id, "ok": False, "error": str(exc)}
+        return {"id": req_id, "ok": True, "message": msg}
+    if verb == "hostname.set":
+        name = str(req.get("name") or "").strip()
+        if not valid_hostname(name):
+            return {"id": req_id, "ok": False, "error": "invalid hostname"}
+        try:
+            msg = apply_hostname(name)
+        except OSError as exc:
+            return {"id": req_id, "ok": False, "error": str(exc)}
+        return {"id": req_id, "ok": True, "message": msg}
+    if verb == "mail.relay":
+        try:
+            msg = apply_mail_relay(req)
+        except ValueError as exc:
+            return {"id": req_id, "ok": False, "error": str(exc)}
+        except OSError as exc:
+            return {"id": req_id, "ok": False, "error": str(exc)}
+        return {"id": req_id, "ok": True, "message": msg}
+    if verb == "apt.status":
+        return {"id": req_id, "ok": True, "message": "status", **apt_status()}
+    if verb == "apt.check":
+        try:
+            data = apt_check()
+        except OSError as exc:
+            return {"id": req_id, "ok": False, "error": str(exc)}
+        return {"id": req_id, "ok": True, "message": "checked", **data}
+    if verb == "apt.apply":
+        try:
+            msg, data = apt_apply(req)
+        except ValueError as exc:
+            return {"id": req_id, "ok": False, "error": str(exc)}
+        except OSError as exc:
+            return {"id": req_id, "ok": False, "error": str(exc)}
+        return {"id": req_id, "ok": True, "message": msg, **data}
+
+    if verb == "logs.tail":
+        return handle_logs_tail(req, req_id)
+    if verb == "logs.download":
+        return handle_logs_download(req, req_id)
+
+    if verb.startswith("certs."):
+        return handle_certs(verb, req, req_id)
+
+    if verb == "media.convert":
+        return handle_media_convert(req, req_id)
+
+    if verb == "voicemail.greeting.publish":
+        return handle_voicemail_greeting_publish(req, req_id)
+    if verb == "voicemail.greeting.delete":
+        return handle_voicemail_greeting_delete(req, req_id)
+
+    if verb.startswith("module."):
+        return handle_module_channel(verb, req, req_id)
+
+    if verb == "ids.poll":
+        try:
+            msg = poll_ids_failures()
+            return {"id": req_id, "ok": True, "message": msg}
+        except OSError as exc:
+            return {"id": req_id, "ok": False, "error": str(exc)}
+
+    if verb == "geo.refresh":
+        try:
+            sync_firewall_desired()
+            # Packs only. firewall.apply reloads and starts country insert in
+            # the background. A reload here holds this agent, so the wizard's
+            # next apply times out and the Shield step looks failed.
+            msg = refresh_geo_packs()
+            return {"id": req_id, "ok": True, "message": msg}
+        except OSError as exc:
+            return {"id": req_id, "ok": False, "error": str(exc)}
+
+    if verb == "geoip.status":
+        try:
+            status = geoip_status()
+            return {
+                "id": req_id,
+                "ok": True,
+                "message": "ready" if status["ready"] else "not ready",
+                **status,
+            }
+        except OSError as exc:
+            return {"id": req_id, "ok": False, "error": str(exc)}
+
+    if verb == "geoip.install":
+        force = bool(req.get("force") is True or str(req.get("force") or "").lower() in ("1", "true", "yes"))
+        try:
+            result = install_geoip_databases(force=force)
+            if not result.get("ok"):
+                return {
+                    "id": req_id,
+                    "ok": False,
+                    "error": str(result.get("error") or "geoip.install failed"),
+                    "message": str(result.get("message") or ""),
+                    "status": result.get("status") or geoip_status(),
+                }
+            return {
+                "id": req_id,
+                "ok": True,
+                "message": str(result.get("message") or "geoip ready"),
+                "status": result.get("status") or geoip_status(),
+            }
+        except OSError as exc:
+            return {"id": req_id, "ok": False, "error": str(exc)}
+
+    if verb == "threat.key.set":
+        key = str(req.get("key") or req.get("api_key") or "").strip()
+        try:
+            msg = set_threat_key(key)
+            return {"id": req_id, "ok": True, "message": msg}
+        except ValueError as exc:
+            return {"id": req_id, "ok": False, "error": str(exc)}
+        except OSError as exc:
+            return {"id": req_id, "ok": False, "error": str(exc)}
+
+    if verb == "threat.refresh":
+        try:
+            msg = refresh_threat()
+            if msg.startswith("threat refresh failed"):
+                return {"id": req_id, "ok": False, "error": msg}
+            # Missing key is soft-ok so Apply still works
+            code, err = run([FW, "reload"], timeout=180)
+            if code != 0 and not msg.startswith("threat:"):
+                return {"id": req_id, "ok": False, "error": err or msg}
+            return {"id": req_id, "ok": True, "message": msg}
+        except OSError as exc:
+            return {"id": req_id, "ok": False, "error": str(exc)}
+
+    if verb == "fqdn.refresh":
+        try:
+            sync_firewall_desired()
+            code, err = run([FW, "reload"], timeout=180)
+            if code != 0:
+                return {"id": req_id, "ok": False, "error": err or "fqdn.refresh failed"}
+            return {"id": req_id, "ok": True, "message": "fqdn refreshed"}
+        except OSError as exc:
+            return {"id": req_id, "ok": False, "error": str(exc)}
+
+    if verb == "firewall.inspect":
+        return sip_check_payload(req_id)
+
+    if verb == "firewall.panic-open":
+        try:
+            CAPTAINSHIELD_DESIRED.mkdir(parents=True, exist_ok=True)
+            (CAPTAINSHIELD_DESIRED / "mode").write_text("open\n", encoding="utf-8")
+            sync_firewall_desired()
+            code, err = run([FW, "panic"])
+            if code != 0:
+                return {"id": req_id, "ok": False, "error": err or "panic failed"}
+            return {"id": req_id, "ok": True, "message": err or "panic-open"}
+        except OSError as exc:
+            return {"id": req_id, "ok": False, "error": str(exc)}
+
+    cidr = str(req.get("cidr") or req.get("ip") or "").strip()
+    hours = req.get("hours", 1)
+    try:
+        hours_i = int(hours)
+    except (TypeError, ValueError):
+        hours_i = 1
+    if verb in {"firewall.allow", "firewall.revoke", "firewall.ban", "firewall.unban"}:
+        if not valid_cidr(cidr):
+            return {"id": req_id, "ok": False, "error": "invalid IP or CIDR"}
+    try:
+        sync_firewall_desired()
+    except OSError as exc:
+        return {"id": req_id, "ok": False, "error": str(exc)}
+    argv = [FW]
+    if verb == "firewall.apply":
+        argv.append("reload")
+    elif verb == "firewall.allow":
+        argv.extend(["allow", cidr])
+    elif verb == "firewall.revoke":
+        argv.extend(["revoke", cidr])
+    elif verb == "firewall.ban":
+        argv.extend(["ban", cidr, str(max(1, min(168, hours_i)))])
+    else:
+        argv.extend(["unban", cidr])
+    fw_timeout = 180 if verb == "firewall.apply" else 90
+    code, err = run(argv, timeout=fw_timeout)
+    extra = (err or "").strip()
+    if code == 0:
+        check = sip_check_payload(req_id, extra or "firewall applied")
+        if check.get("sip_chain") == "ok":
+            check["ok"] = True
+            check.pop("error", None)
+        return check
+    if code == 124:
+        check = sip_check_payload(req_id, extra)
+        chain = check.get("sip_chain") or "unknown"
+        geo = check.get("geo_load") or "off"
+        live = chain == "ok" or (
+            geo in {"loading", "ok"}
+            and chain not in {"missing", "drop_only", "drop_before_allow"}
+        )
+        if live:
+            check["ok"] = True
+            check.pop("error", None)
+            check["message"] = (
+                "SIP allow list is live. The country filter keeps loading in the background.\n"
+                + (check.get("message") or "")
+            )
+            return check
+        check["ok"] = False
+        check["error"] = (
+            f"Captain Shield apply did not finish in {fw_timeout}s. "
+            f"Live sip_chain={chain}. "
+            "Not confirmed — check Status or Apply again. journalctl -t captain-fw"
+        )
+        return check
+    check = sip_check_payload(req_id, extra or f"{FW} exited {code}")
+    check["ok"] = False
+    if not check.get("error"):
+        check["error"] = extra or f"{FW} exited {code}"
+    return check
+
+
+def serve() -> int:
+    path = Path(SOCKET_PATH)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        path.unlink()
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.bind(str(path))
+    sock_group = os.environ.get("CAPTAIN_AGENT_SOCKET_GROUP", "captain").strip() or "captain"
+    try:
+        gid = grp.getgrnam(sock_group).gr_gid
+        os.chown(str(path), 0, gid)
+    except (KeyError, PermissionError, OSError):
+        pass
+    os.chmod(str(path), 0o660)
+    sock.listen(16)
+    log(f"listening on {path} dry_run={int(DRY_RUN)}")
+    while True:
+        conn, _ = sock.accept()
+        with conn:
+            try:
+                _pid, uid, _gid = peer_cred(conn)
+            except OSError:
+                conn.sendall(b'{"ok":false,"error":"no peer cred"}\n')
+                continue
+            if not uid_allowed(uid):
+                log(f"reject uid={uid}")
+                conn.sendall(b'{"ok":false,"error":"forbidden"}\n')
+                continue
+            conn.settimeout(8)
+            try:
+                buf = b""
+                while b"\n" not in buf and len(buf) < MAX_BYTES:
+                    chunk = conn.recv(4096)
+                    if not chunk:
+                        break
+                    buf += chunk
+                raw = buf.split(b"\n", 1)[0].decode("utf-8", "replace")
+                req = json.loads(raw) if raw else {}
+                if not isinstance(req, dict):
+                    raise ValueError("request must be an object")
+                reply = handle(req)
+            except (json.JSONDecodeError, ValueError, TimeoutError, OSError) as exc:
+                reply = {"ok": False, "error": str(exc)}
+            try:
+                conn.sendall((json.dumps(reply, separators=(",", ":")) + "\n").encode("utf-8"))
+            except BrokenPipeError:
+                log("client closed before reply")
+
+
+if __name__ == "__main__":
+    if "--apply-desired" in sys.argv:
+        raise SystemExit(apply_desired_cli())
+    try:
+        raise SystemExit(serve())
+    except KeyboardInterrupt:
+        raise SystemExit(0)

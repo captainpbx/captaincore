@@ -1,0 +1,12 @@
+module: probe
+version: "001"
+name: create_yaml_items
+tables:
+  yaml_items:
+    kind: SYSTEM
+    columns:
+      name: { type: string, length: 64 }
+    unique:
+      - [name]
+    indexes:
+      - [name]

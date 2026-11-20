@@ -1,0 +1,29 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+use CaptainPbx\CaptainCore\Console\CaptainApplication;
+use CaptainPbx\CaptainCore\Kernel;
+use Symfony\Component\Dotenv\Dotenv;
+
+$root = dirname(__DIR__);
+require $root . '/vendor/autoload.php';
+
+if (!getenv('CAPTAIN_MODULES_DIR')) {
+    $sibling = dirname($root) . '/captainpbx-modules';
+    putenv('CAPTAIN_MODULES_DIR=' . (is_dir($sibling) ? $sibling : '/opt/captainpbx/modules'));
+}
+
+$envFile = $root . '/.env';
+if (is_file($envFile)) {
+    (new Dotenv())->bootEnv($envFile);
+}
+
+$env = $_SERVER['APP_ENV'] ?? $_ENV['APP_ENV'] ?? 'dev';
+$debug = (bool) ($_SERVER['APP_DEBUG'] ?? $_ENV['APP_DEBUG'] ?? ($env !== 'prod'));
+
+$kernel = new Kernel($env, $debug);
+$application = new CaptainApplication($kernel);
+$application->setName('captain');
+$application->run();

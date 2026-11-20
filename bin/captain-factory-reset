@@ -1,0 +1,117 @@
+#!/bin/bash
+# Return a CaptainPBX appliance to first-login state.
+# Web login becomes captain / Ayeayecaptain and /setup runs again.
+# Keeps the OS, SSH keys, certificates, network, and Captain env.
+# Run as root: captain factory-reset --yes
+set -euo pipefail
+
+ROOT="${CAPTAINCORE_ROOT:-/opt/captainpbx}"
+YES=0
+for arg in "$@"; do
+  case "$arg" in
+    --yes|-y) YES=1 ;;
+    -h|--help|help)
+      echo "Usage: captain factory-reset --yes"
+      echo "Root only. Drops PBX data, opens the admin firewall, and restores the seed login."
+      exit 0
+      ;;
+    factory-reset) ;;
+    *)
+      echo "Unknown argument: $arg" >&2
+      echo "Usage: captain factory-reset --yes" >&2
+      exit 2
+      ;;
+  esac
+done
+
+if [[ "$(id -u)" -ne 0 ]]; then
+  echo "captain factory-reset must run as root" >&2
+  exit 1
+fi
+if [[ "$YES" -ne 1 ]]; then
+  echo "Refusing to wipe this PBX without --yes" >&2
+  echo "Usage: captain factory-reset --yes" >&2
+  exit 2
+fi
+
+log() { printf 'factory-reset: %s\n' "$*"; }
+
+mysql_captainpbx() {
+  local sql="$1"
+  if mysql --protocol=socket -e "SELECT 1" >/dev/null 2>&1; then
+    mysql --protocol=socket captainpbx -N -B -e "$sql"
+    return
+  fi
+  mysql --protocol=socket -u captain -pcaptain captainpbx -N -B -e "$sql"
+}
+
+log "opening admin and SIP to the world (no country list)"
+mkdir -p /etc/captainpbx/firewall /var/lib/captainpbx/captainshield/desired
+# Write this before any captain-fw reload. Panic/reload would otherwise insert
+# the wizard's country packs (IN, US, …) into nft - tens of thousands of CIDRs.
+GEO_OFF='{"mode":"off","admin_countries":[],"sip_countries":[]}
+'
+printf '%s\n' "$GEO_OFF" > /etc/captainpbx/firewall/geo.json
+printf '%s\n' "$GEO_OFF" > /var/lib/captainpbx/captainshield/desired/geo.json
+echo open > /etc/captainpbx/firewall/mode
+echo open > /etc/captainpbx/firewall/sip_mode
+: > /etc/captainpbx/firewall/trusted.ipv4
+: > /etc/captainpbx/firewall/trusted.ipv6
+: > /etc/captainpbx/firewall/sip_allow.ipv4
+: > /etc/captainpbx/firewall/block.ipv4
+
+log "clearing Captain Shield policy"
+DESIRED=/var/lib/captainpbx/captainshield/desired
+find "$DESIRED" -mindepth 1 -maxdepth 1 -type f \
+  ! -name 'ports.json' ! -name 'rtp.json' ! -name 'geo.json' -delete
+printf '%s\n' '# Managed by CaptainPBX Captain Shield' > "$DESIRED/admin.allow"
+printf '%s\n' '# Managed by CaptainPBX Captain Shield' > "$DESIRED/sip.allow"
+printf '%s\n' '# Managed by CaptainPBX Captain Shield' > "$DESIRED/block.permanent"
+echo open > "$DESIRED/mode"
+echo open > "$DESIRED/sip_mode"
+rm -f "$DESIRED/setup.done" "$DESIRED/operator.seed"
+if [[ -x /opt/captainpbx/bin/captain-fw ]]; then
+  /opt/captainpbx/bin/captain-fw reload || true
+fi
+
+log "clearing tenants, generated Asterisk config, voicemail, and recordings"
+rm -rf /var/lib/captainpbx/tenants
+find /var/lib/captainpbx/asterisk -maxdepth 1 -type f -name '*_captain.conf' -delete 2>/dev/null || true
+rm -rf /var/spool/asterisk/voicemail /var/spool/asterisk/monitor /var/spool/asterisk/recording
+mkdir -p /var/spool/asterisk/voicemail
+if id asterisk >/dev/null 2>&1; then
+  chown asterisk:asterisk /var/spool/asterisk/voicemail || true
+fi
+
+if command -v redis-cli >/dev/null 2>&1; then
+  log "flushing Redis"
+  redis-cli FLUSHDB >/dev/null || true
+fi
+
+log "dropping database tables"
+mapfile -t tables < <(mysql_captainpbx "SELECT table_name FROM information_schema.tables WHERE table_schema='captainpbx'")
+if ((${#tables[@]} > 0)); then
+  sql='SET FOREIGN_KEY_CHECKS=0;'
+  for table in "${tables[@]}"; do
+    [[ "$table" =~ ^[A-Za-z0-9_]+$ ]] || continue
+    sql+="DROP TABLE \`${table}\`;"
+  done
+  sql+='SET FOREIGN_KEY_CHECKS=1;'
+  mysql_captainpbx "$sql" >/dev/null
+fi
+
+rm -rf "$ROOT/var/cache/prod"
+mkdir -p "$ROOT/var/cache/prod"
+chown -R captain:captain "$ROOT/var/cache" 2>/dev/null || true
+
+log "migrating and restoring seed login captain"
+sudo -u captain "$ROOT/bin/captain" db migrate --no-interaction
+sudo -u captain "$ROOT/bin/captain" auth create-platform-admin \
+  --username=captain --password='Ayeayecaptain' --email=captain@localhost
+sudo -u captain "$ROOT/bin/captain" asterisk seed-ami --secret-file=/etc/captainpbx/ami.secret || true
+sudo -u captain "$ROOT/bin/captain" captain:asterisk:apply --no-interaction || true
+
+systemctl try-restart php8.4-fpm captain-jobs captain-scheduler captain-events captain-portal-events 2>/dev/null || \
+  systemctl try-restart php-fpm 2>/dev/null || true
+
+log "done. Admin and SIP are open to the world. Sign in at https://<this-host>/ as captain / Ayeayecaptain. The setup wizard starts again."

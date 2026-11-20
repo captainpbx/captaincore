@@ -1,0 +1,12 @@
+{
+  "name": "@captain/captaincore-jobs-worker",
+  "private": true,
+  "license": "AGPL-3.0-or-later",
+  "version": "1.0.0",
+  "description": "Captain Core multi-tenant job workers (BullMQ) — parallel, fair, systemd-supervised",
+  "type": "module",
+  "dependencies": {
+    "bullmq": "^5.34.0",
+    "ioredis": "^5.4.2"
+  }
+}

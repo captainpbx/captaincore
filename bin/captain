@@ -1,0 +1,74 @@
+#!/bin/bash
+# Captain - Captain Core control CLI launcher (selects PHP). All commands are Symfony Console.
+# Run as user `captain`. Do not run PHP as root.
+set -euo pipefail
+
+# Caller-set roots win over /etc/captainpbx/captain.env (login shells and sudo -H otherwise
+# miss CAPTAINCORE_ROOT, and /usr/local/bin/captain is a symlink whose dirname is not the app).
+_preset_captaincore="${CAPTAINCORE_ROOT:-}"
+_preset_captainpbx="${CAPTAINPBX_ROOT:-}"
+if [[ -f /etc/captainpbx/captain.env ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  source /etc/captainpbx/captain.env
+  set +a
+fi
+if [[ -n "$_preset_captaincore" ]]; then
+  CAPTAINCORE_ROOT="$_preset_captaincore"
+fi
+if [[ -n "$_preset_captainpbx" ]]; then
+  CAPTAINPBX_ROOT="$_preset_captainpbx"
+fi
+
+find_root() {
+  if [[ -n "${CAPTAINCORE_ROOT:-}" && -f "${CAPTAINCORE_ROOT}/bin/captain.php" ]]; then
+    printf '%s\n' "$CAPTAINCORE_ROOT"
+    return
+  fi
+  if [[ -n "${CAPTAINPBX_ROOT:-}" && -f "${CAPTAINPBX_ROOT}/bin/captain.php" ]]; then
+    printf '%s\n' "$CAPTAINPBX_ROOT"
+    return
+  fi
+  local src here
+  src="${BASH_SOURCE[0]}"
+  if command -v readlink >/dev/null 2>&1; then
+    src="$(readlink -f "$src" 2>/dev/null || printf '%s\n' "$src")"
+  fi
+  here="$(cd "$(dirname "$src")/.." && pwd)"
+  if [[ -f "$here/bin/captain.php" ]]; then
+    printf '%s\n' "$here"
+    return
+  fi
+  if [[ -f /opt/captainpbx/bin/captain.php ]]; then
+    printf '%s\n' /opt/captainpbx
+    return
+  fi
+  echo "Captain Core root not found (set CAPTAINCORE_ROOT)" >&2
+  exit 1
+}
+
+ROOT="$(find_root)"
+CLI="$ROOT/bin/captain.php"
+
+# Full wipe is a root script. PHP must not run as root.
+if [[ "${1:-}" == "factory-reset" ]]; then
+  exec "$ROOT/bin/captain-factory-reset" "$@"
+fi
+
+if [[ -z "${CAPTAIN_MODULES_DIR:-}" ]]; then
+  if [[ -d "$ROOT/modules" ]]; then
+    CAPTAIN_MODULES_DIR="$ROOT/modules"
+  elif [[ -d "$ROOT/../captainpbx-modules" ]]; then
+    CAPTAIN_MODULES_DIR="$(cd "$ROOT/../captainpbx-modules" && pwd)"
+  else
+    CAPTAIN_MODULES_DIR=/opt/captainpbx/modules
+  fi
+fi
+export CAPTAIN_MODULES_DIR
+export CAPTAINCORE_ROOT="${CAPTAINCORE_ROOT:-$ROOT}"
+
+# Host-dev PHP from the ISO rootfs only when this box has no appliance php.
+if [[ -x "$ROOT/tools/dev-php.sh" && ! -x /usr/bin/php8.4 && ! -x /usr/bin/php ]]; then
+  exec "$ROOT/tools/dev-php.sh" "$CLI" "$@"
+fi
+exec /usr/bin/php "$CLI" "$@"

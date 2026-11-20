@@ -1,0 +1,102 @@
+.boot-splash {
+  box-sizing: border-box;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1.4rem;
+  margin: 0;
+  padding: 2rem 1.25rem;
+  background:
+    radial-gradient(
+      920px 500px at 50% 40%,
+      color-mix(in srgb, var(--captain-color-accent, #3ecbff) 18%, transparent),
+      transparent 64%
+    ),
+    var(--captain-color-bg, var(--captain-brand-navy, #0d1b2a));
+  color: var(--captain-color-text, #e8eef6);
+}
+
+.boot-splash--embed {
+  min-height: 22rem;
+  width: 100%;
+  background: transparent;
+  padding: 2.75rem 1rem;
+}
+
+.boot-splash-stage {
+  position: relative;
+  width: 7.6rem;
+  height: 7.6rem;
+}
+
+.boot-splash-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 3px solid color-mix(in srgb, var(--captain-color-accent, #3ecbff) 22%, var(--captain-color-line, #2a4560));
+  border-top-color: var(--captain-color-accent, #3ecbff);
+  border-right-color: color-mix(
+    in srgb,
+    var(--captain-brand-primary, #2b6cdf) 70%,
+    var(--captain-color-accent, #3ecbff)
+  );
+  animation: boot-splash-spin 0.85s linear infinite;
+}
+
+.boot-splash-mark {
+  position: absolute;
+  inset: 0.9rem;
+  width: calc(100% - 1.8rem);
+  height: calc(100% - 1.8rem);
+  object-fit: contain;
+  animation: boot-splash-pulse 1.85s ease-in-out infinite;
+}
+
+.boot-splash-word {
+  display: block;
+  width: min(16.5rem, 74vw);
+  height: auto;
+}
+
+html[data-theme="light"] .boot-splash:not(.boot-splash--embed) {
+  background:
+    radial-gradient(
+      920px 500px at 50% 40%,
+      color-mix(in srgb, var(--captain-brand-primary, #2b6cdf) 14%, transparent),
+      transparent 64%
+    ),
+    var(--captain-color-bg, #ffffff);
+}
+
+html[data-theme="light"] .boot-splash-ring {
+  border-color: color-mix(in srgb, var(--captain-brand-primary, #2b6cdf) 24%, var(--captain-color-line, #d5deea));
+  border-top-color: var(--captain-brand-primary, #2b6cdf);
+  border-right-color: color-mix(in srgb, var(--captain-brand-cyan, #3ecbff) 55%, var(--captain-brand-primary, #2b6cdf));
+}
+
+@keyframes boot-splash-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes boot-splash-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(0.96);
+    opacity: 0.88;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .boot-splash-ring,
+  .boot-splash-mark {
+    animation: none;
+  }
+}

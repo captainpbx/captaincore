@@ -1,0 +1,36 @@
+# Platform job schedules and run history (due scanner + parallel workers).
+module: framework
+version: "002"
+name: create_captaincore_jobs
+tables:
+  captaincore_job_schedules:
+    kind: SYSTEM
+    columns:
+      type_id: { type: string, length: 64 }
+      scope_key: { type: string, length: 64 }
+      schedule: { type: string, length: 64 }
+      enabled: { type: boolean }
+      skip_if_running: { type: boolean }
+      timeout_seconds: { type: integer }
+      next_run_at: { type: datetime }
+      last_run_at: { type: datetime, nullable: true }
+    unique:
+      - [type_id, scope_key]
+    indexes:
+      - [enabled, next_run_at]
+
+  captaincore_job_runs:
+    kind: SYSTEM
+    columns:
+      schedule_id: { type: ulid }
+      type_id: { type: string, length: 64 }
+      scope_key: { type: string, length: 64 }
+      status: { type: string, length: 16 }
+      message: { type: text, nullable: true }
+      timeout_seconds: { type: integer }
+      started_at: { type: datetime, nullable: true }
+      finished_at: { type: datetime, nullable: true }
+    indexes:
+      - [schedule_id, status]
+      - [created_at]
+      - [status]

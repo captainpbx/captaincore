@@ -1,0 +1,86 @@
+<?php
+
+declare(strict_types=1);
+
+namespace CaptainPbx\CaptainCore\Config;
+
+/**
+ * generate → validate → atomic replace. Never writes /etc/asterisk directly.
+ */
+final class ConfigurationManager
+{
+    /** @param iterable<ConfigProvider> $providers */
+    public function __construct(
+        private readonly iterable $providers,
+        private readonly string $outputDirectory,
+    ) {
+    }
+
+    public function outputDirectory(): string
+    {
+        return $this->outputDirectory;
+    }
+
+    /**
+     * @return list<ConfigFragment>
+     */
+    public function generate(): array
+    {
+        $fragments = [];
+        foreach ($this->providers as $provider) {
+            foreach ($provider->fragments() as $fragment) {
+                $fragments[] = $fragment;
+            }
+        }
+
+        return $fragments;
+    }
+
+    /**
+     * @param list<ConfigFragment> $fragments
+     */
+    public function validate(array $fragments): void
+    {
+        $names = [];
+        foreach ($fragments as $fragment) {
+            if (isset($names[$fragment->filename])) {
+                throw new \RuntimeException('Duplicate generated file: ' . $fragment->filename);
+            }
+            $names[$fragment->filename] = true;
+            if (trim($fragment->contents) === '') {
+                throw new \RuntimeException('Empty generated file: ' . $fragment->filename);
+            }
+        }
+    }
+
+    /**
+     * @return array{status: string, files: list<string>, directory: string}
+     */
+    public function apply(): array
+    {
+        $fragments = $this->generate();
+        $this->validate($fragments);
+        $dir = rtrim($this->outputDirectory, '/');
+        if (!is_dir($dir) && !mkdir($dir, 0750, true) && !is_dir($dir)) {
+            throw new \RuntimeException('Cannot create Asterisk generate dir');
+        }
+        $written = [];
+        foreach ($fragments as $fragment) {
+            $target = $dir . '/' . $fragment->filename;
+            $tmp = $target . '.tmp';
+            if (file_put_contents($tmp, $fragment->contents) === false) {
+                throw new \RuntimeException('Failed to write ' . $fragment->filename);
+            }
+            if (!rename($tmp, $target)) {
+                throw new \RuntimeException('Failed to replace ' . $fragment->filename);
+            }
+            $written[] = $fragment->filename;
+        }
+
+        return [
+            'status' => 'applied',
+            'files' => $written,
+            'directory' => $dir,
+        ];
+    }
+}

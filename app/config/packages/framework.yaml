@@ -1,0 +1,35 @@
+framework:
+    secret: '%env(APP_SECRET)%'
+    http_method_override: false
+    handle_all_throwables: true
+    php_errors:
+        log: true
+    router:
+        utf8: true
+    session:
+        name: CAPTAINSESSID
+        # Portal uses CAPTAINPORTAL (__Host-CAPTAINPORTAL in prod). See SessionSurface.
+        # Native file sessions flock per CAPTAINSESSID. System Watch (home) fires
+        # several live widget GETs that hold that lock for AMI pings, so tenant
+        # switch waited 15–20s. Redis does not serialize those requests.
+        handler_id: '%env(REDIS_URL)%'
+        cookie_httponly: true
+        cookie_secure: auto
+        cookie_samesite: lax
+        cookie_path: /
+        storage_factory_id: session.storage.factory.native
+
+when@prod:
+    framework:
+        session:
+            name: '__Host-CAPTAINSESSID'
+            cookie_secure: true
+            cookie_samesite: lax
+            cookie_path: /
+
+when@test:
+    framework:
+        test: true
+        session:
+            handler_id: null
+            storage_factory_id: session.storage.factory.mock_file

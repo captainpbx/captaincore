@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark light" />
+    <title>CaptainPBX</title>
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+    <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <style>
+      html, body, #root { margin: 0; min-height: 100%; background: #0d1b2a; color: #e8eef6; }
+      .boot-splash {
+        box-sizing: border-box;
+        min-height: 100dvh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 1.4rem;
+        padding: 2rem 1.25rem;
+        background: radial-gradient(920px 500px at 50% 40%, rgba(62, 203, 255, 0.2), transparent 64%), #0d1b2a;
+      }
+      .boot-splash-stage { position: relative; width: 7.6rem; height: 7.6rem; }
+      .boot-splash-ring {
+        position: absolute; inset: 0; border-radius: 50%;
+        border: 3px solid rgba(62, 203, 255, 0.28);
+        border-top-color: #3ecbff;
+        border-right-color: #2b6cdf;
+        animation: boot-splash-spin 0.85s linear infinite;
+      }
+      .boot-splash-mark {
+        position: absolute; inset: 0.9rem; width: calc(100% - 1.8rem); height: calc(100% - 1.8rem);
+        object-fit: contain;
+        animation: boot-splash-pulse 1.85s ease-in-out infinite;
+      }
+      .boot-splash-word { display: block; width: min(16.5rem, 74vw); height: auto; }
+      .boot-splash-word--on-light,
+      .boot-splash-mark--on-light { display: none; }
+      html[data-theme="light"], html[data-theme="light"] body, html[data-theme="light"] #root {
+        background: #ffffff;
+        color: #0d1b2a;
+      }
+      html[data-theme="light"] .boot-splash {
+        background: radial-gradient(920px 500px at 50% 40%, rgba(43, 108, 223, 0.14), transparent 64%), #ffffff;
+      }
+      html[data-theme="light"] .boot-splash-ring {
+        border: 3px solid rgba(43, 108, 223, 0.22);
+        border-top-color: #2b6cdf;
+        border-right-color: #3ecbff;
+      }
+      html[data-theme="light"] .boot-splash-word--on-dark,
+      html[data-theme="light"] .boot-splash-mark--on-dark { display: none; }
+      html[data-theme="light"] .boot-splash-word--on-light,
+      html[data-theme="light"] .boot-splash-mark--on-light { display: block; }
+      @keyframes boot-splash-spin { to { transform: rotate(360deg); } }
+      @keyframes boot-splash-pulse {
+        0%, 100% { transform: scale(1); opacity: 1; }
+        50% { transform: scale(0.96); opacity: 0.88; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .boot-splash-ring, .boot-splash-mark { animation: none; }
+      }
+    </style>
+    <script>
+      (function () {
+        var key = 'captain-theme';
+        var pref = 'system';
+        try {
+          pref = localStorage.getItem(key) || 'system';
+        } catch (e) {}
+        var theme = pref;
+        if (pref !== 'light' && pref !== 'dark') {
+          theme =
+            window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches
+              ? 'light'
+              : 'dark';
+        }
+        document.documentElement.setAttribute('data-theme', theme);
+        document.documentElement.style.colorScheme = theme;
+      })();
+    </script>
+    <!-- Google tag (gtag.js) -->
+    <script async src="https://www.googletagmanager.com/gtag/js?id=G-L9S5G6DLBJ"></script>
+    <script>
+      window.dataLayer = window.dataLayer || [];
+      function gtag(){dataLayer.push(arguments);}
+      gtag('js', new Date());
+      gtag('config', 'G-L9S5G6DLBJ');
+    </script>
+  </head>
+  <body>
+    <div id="root">
+      <div class="boot-splash" role="status" aria-label="Loading CaptainPBX">
+        <div class="boot-splash-stage" aria-hidden="true">
+          <span class="boot-splash-ring"></span>
+          <img class="boot-splash-mark boot-splash-mark--on-dark" src="/brand/logo-mark-dark.png" alt="" />
+          <img class="boot-splash-mark boot-splash-mark--on-light" src="/brand/logo-mark.png" alt="" />
+        </div>
+        <img class="boot-splash-word boot-splash-word--on-dark" src="/brand/logo-lockup-dark.png" alt="CaptainPBX" />
+        <img class="boot-splash-word boot-splash-word--on-light" src="/brand/logo-lockup.png" alt="CaptainPBX" />
+      </div>
+    </div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

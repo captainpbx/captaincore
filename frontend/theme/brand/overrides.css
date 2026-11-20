@@ -1,0 +1,19 @@
+/* White-label overlay - loaded after tokens.css.
+   Change product name, logo, tagline, and brand primitives here for an OEM build.
+   Do not add a second palette in module CSS.
+
+   Semantic chrome (buttons, nav, fills) is derived in tokens.css per light/dark.
+   Override only brand primitives unless you need to retune a theme mapping.
+
+   Example:
+
+   :root {
+     --captain-brand-name: "Acme Voice";
+     --captain-brand-product: "PBX";
+     --captain-brand-tagline: "Voice for every desk";
+     --captain-brand-logo: url("/brand/logo-mark.png");
+     --captain-brand-navy: #0b1f1c;
+     --captain-brand-primary: #0f7a6c;
+     --captain-brand-cyan: #2ad4c0;
+   }
+*/

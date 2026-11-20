@@ -1,0 +1,299 @@
+#!/usr/bin/env python3
+"""Minimal ACME v2 HTTP-01 client for CaptainPBX (openssl + urllib).
+
+ACME is the protocol. Let's Encrypt is one ACME certificate authority (the
+default preset). Any ACME directory URL works the same way.
+
+Called by captain-system-agent — not by PHP.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+USER_AGENT = "captain-acme/1"
+
+
+def b64u(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def b64u_json(obj: dict) -> str:
+    return b64u(json.dumps(obj, separators=(",", ":"), sort_keys=True).encode("utf-8"))
+
+
+def run(argv: list[str], input_bytes: bytes | None = None) -> bytes:
+    proc = subprocess.run(argv, input=input_bytes, capture_output=True, check=False)
+    if proc.returncode != 0:
+        err = (proc.stderr or proc.stdout or b"").decode("utf-8", "replace").strip()
+        raise RuntimeError(err or ("command failed: " + " ".join(argv)))
+    return proc.stdout
+
+
+def http(
+    method: str,
+    url: str,
+    body: bytes | None = None,
+    headers: dict | None = None,
+    timeout: int = 90,
+) -> tuple[int, dict[str, str], bytes]:
+    req_headers = {"User-Agent": USER_AGENT}
+    if headers:
+        req_headers.update(headers)
+    req = urllib.request.Request(url, data=body, headers=req_headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status, {k.lower(): v for k, v in resp.headers.items()}, resp.read()
+    except urllib.error.HTTPError as exc:
+        raw = exc.read() if exc.fp else b""
+        hdrs = {k.lower(): v for k, v in (exc.headers.items() if exc.headers else [])}
+        return int(exc.code), hdrs, raw
+
+
+def ensure_rsa_key(path: Path, bits: int = 2048) -> None:
+    if path.is_file():
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    run(["openssl", "genrsa", "-out", str(path), str(bits)])
+    os.chmod(path, 0o600)
+
+
+def rsa_jwk(key_path: Path) -> dict:
+    text = run(["openssl", "rsa", "-in", str(key_path), "-noout", "-text"]).decode("utf-8", "replace")
+    mod_m = re.search(r"modulus:\s*((?:[0-9a-f:\s]+))", text, re.I)
+    exp_m = re.search(r"publicExponent:\s*(\d+)", text, re.I)
+    if not mod_m or not exp_m:
+        raise RuntimeError("cannot parse RSA key")
+    mod_hex = re.sub(r"[^0-9a-f]", "", mod_m.group(1), flags=re.I)
+
+    def int_b64(i: int) -> str:
+        length = max(1, (i.bit_length() + 7) // 8)
+        return b64u(i.to_bytes(length, "big"))
+
+    return {"e": int_b64(int(exp_m.group(1))), "kty": "RSA", "n": int_b64(int(mod_hex, 16))}
+
+
+def jwk_thumbprint(jwk: dict) -> str:
+    payload = json.dumps({"e": jwk["e"], "kty": "RSA", "n": jwk["n"]}, separators=(",", ":"), sort_keys=True)
+    return b64u(hashlib.sha256(payload.encode("utf-8")).digest())
+
+
+def sign_rs256(key_path: Path, protected_b64: str, payload_b64: str) -> str:
+    signing_input = f"{protected_b64}.{payload_b64}".encode("ascii")
+    return b64u(run(["openssl", "dgst", "-sha256", "-sign", str(key_path)], input_bytes=signing_input))
+
+
+class AcmeClient:
+    def __init__(self, directory_url: str, account_key: Path, account_url_path: Path):
+        self.directory_url = directory_url.rstrip("/")
+        code, _, raw = http("GET", directory_url)
+        if code != 200:
+            raise RuntimeError(f"ACME directory HTTP {code}")
+        self.directory = json.loads(raw.decode("utf-8"))
+        self.account_key = account_key
+        self.account_url_path = account_url_path
+        self.jwk = rsa_jwk(account_key)
+        self.account_url = account_url_path.read_text(encoding="utf-8").strip() if account_url_path.is_file() else ""
+        self._nonce = ""
+
+    def new_nonce(self) -> str:
+        code, hdrs, _ = http("HEAD", self.directory["newNonce"])
+        if "replay-nonce" not in hdrs:
+            code, hdrs, _ = http("GET", self.directory["newNonce"])
+        nonce = hdrs.get("replay-nonce", "")
+        if not nonce:
+            raise RuntimeError("ACME newNonce failed")
+        self._nonce = nonce
+        return nonce
+
+    def post(self, url: str, payload: dict | None, accept: str = "application/json") -> tuple[int, dict[str, str], bytes]:
+        if not self._nonce:
+            self.new_nonce()
+        payload_b64 = "" if payload is None else b64u(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
+        protected: dict = {"alg": "RS256", "nonce": self._nonce, "url": url}
+        if self.account_url:
+            protected["kid"] = self.account_url
+        else:
+            protected["jwk"] = self.jwk
+        protected_b64 = b64u_json(protected)
+        sig = sign_rs256(self.account_key, protected_b64, payload_b64)
+        body = json.dumps(
+            {"protected": protected_b64, "payload": payload_b64, "signature": sig},
+            separators=(",", ":"),
+        ).encode("utf-8")
+        code, hdrs, raw = http(
+            "POST",
+            url,
+            body=body,
+            headers={"Content-Type": "application/jose+json", "Accept": accept},
+        )
+        if "replay-nonce" in hdrs:
+            self._nonce = hdrs["replay-nonce"]
+        return code, hdrs, raw
+
+    def post_json(self, url: str, payload: dict | None) -> tuple[int, dict[str, str], dict]:
+        code, hdrs, raw = self.post(url, payload)
+        try:
+            data = json.loads(raw.decode("utf-8")) if raw else {}
+        except json.JSONDecodeError:
+            data = {"raw": raw.decode("utf-8", "replace")}
+        if code >= 400:
+            detail = data.get("detail") if isinstance(data, dict) else raw[:300]
+            raise RuntimeError(f"ACME HTTP {code}: {detail}")
+        return code, hdrs, data if isinstance(data, dict) else {"value": data}
+
+    def ensure_account(self, email: str) -> str:
+        if self.account_url:
+            return self.account_url
+        payload: dict = {"termsOfServiceAgreed": True}
+        if email.strip():
+            payload["contact"] = [f"mailto:{email.strip()}"]
+        try:
+            _, hdrs, data = self.post_json(self.directory["newAccount"], payload)
+        except RuntimeError:
+            _, hdrs, data = self.post_json(self.directory["newAccount"], {"onlyReturnExisting": True})
+        loc = hdrs.get("location") or (data.get("url") if isinstance(data, dict) else "") or ""
+        if not loc:
+            raise RuntimeError("ACME account URL missing")
+        self.account_url = loc
+        self.account_url_path.parent.mkdir(parents=True, exist_ok=True)
+        self.account_url_path.write_text(loc + "\n", encoding="utf-8")
+        return loc
+
+    def issue(self, domains: list[str], webroot: Path, out_dir: Path, email: str) -> dict:
+        self.ensure_account(email)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        _, hdrs, order = self.post_json(
+            self.directory["newOrder"],
+            {"identifiers": [{"type": "dns", "value": d} for d in domains]},
+        )
+        order_url = hdrs.get("location") or ""
+        if not order_url:
+            raise RuntimeError("ACME order URL missing")
+
+        thumb = jwk_thumbprint(self.jwk)
+        for authz_url in order.get("authorizations") or []:
+            _, _, authz = self.post_json(authz_url, None)
+            if authz.get("status") == "valid":
+                continue
+            http01 = next((c for c in (authz.get("challenges") or []) if c.get("type") == "http-01"), None)
+            if not http01:
+                raise RuntimeError("No http-01 challenge (wildcards need DNS-01 — not in this build)")
+            token = str(http01.get("token") or "")
+            challenge_dir = webroot / ".well-known" / "acme-challenge"
+            challenge_dir.mkdir(parents=True, exist_ok=True)
+            (challenge_dir / token).write_text(f"{token}.{thumb}", encoding="utf-8")
+            self.post_json(str(http01["url"]), {})
+            for _ in range(40):
+                time.sleep(2)
+                _, _, authz = self.post_json(authz_url, None)
+                if authz.get("status") == "valid":
+                    break
+                if authz.get("status") == "invalid":
+                    raise RuntimeError(f"ACME authorization invalid: {json.dumps(authz)[:600]}")
+            else:
+                raise RuntimeError("ACME authorization timed out")
+
+        key_path = out_dir / "privkey.pem"
+        ensure_rsa_key(key_path)
+        cn = domains[0]
+        san = ",".join(f"DNS:{d}" for d in domains)
+        conf = out_dir / "csr.cnf"
+        csr_path = out_dir / "request.csr"
+        conf.write_text(
+            "[req]\ndistinguished_name=dn\nreq_extensions=v3\nprompt=no\n"
+            f"[dn]\nCN={cn}\n[v3]\nsubjectAltName={san}\n",
+            encoding="utf-8",
+        )
+        run(["openssl", "req", "-new", "-key", str(key_path), "-out", str(csr_path), "-config", str(conf)])
+        csr_der = run(["openssl", "req", "-in", str(csr_path), "-outform", "DER"])
+        self.post_json(order["finalize"], {"csr": b64u(csr_der)})
+
+        cert_url = ""
+        for _ in range(40):
+            time.sleep(2)
+            _, _, order = self.post_json(order_url, None)
+            if order.get("status") == "valid" and order.get("certificate"):
+                cert_url = str(order["certificate"])
+                break
+            if order.get("status") == "invalid":
+                raise RuntimeError(f"ACME order invalid: {json.dumps(order)[:600]}")
+        if not cert_url:
+            raise RuntimeError("ACME order finalize timed out")
+
+        code, _, pem = self.post(cert_url, None, accept="application/pem-certificate-chain")
+        if code >= 400 or b"BEGIN CERTIFICATE" not in pem:
+            raise RuntimeError(f"ACME certificate download failed HTTP {code}")
+        (out_dir / "fullchain.pem").write_bytes(pem)
+        conf.unlink(missing_ok=True)
+        csr_path.unlink(missing_ok=True)
+        return {
+            "domains": domains,
+            "fullchain": str(out_dir / "fullchain.pem"),
+            "privkey": str(key_path),
+            "order": order_url,
+            "provider_directory": self.directory_url,
+        }
+
+
+def valid_domain(d: str) -> bool:
+    if d.startswith("*."):
+        return False
+    return bool(
+        re.match(
+            r"^(?=.{1,253}$)(?!-)[A-Za-z0-9-]{1,63}(?<!-)(?:\.(?!-)[A-Za-z0-9-]{1,63}(?<!-))+$",
+            d,
+        )
+    )
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(prog="captain-acme")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    for name in ("issue", "renew"):
+        sp = sub.add_parser(name)
+        sp.add_argument("--cert-id", required=True)
+        sp.add_argument("--domains", required=True)
+        sp.add_argument("--directory", required=True)
+        sp.add_argument("--email", default="")
+        sp.add_argument("--webroot", required=True)
+        sp.add_argument("--out-dir", required=True)
+        sp.add_argument("--account-dir", default="/var/lib/captainpbx/certs/acme-account")
+    args = p.parse_args()
+    domains = [d.strip().lower() for d in args.domains.split(",") if d.strip()]
+    if not domains:
+        print(json.dumps({"ok": False, "error": "no domains"}))
+        return 2
+    for d in domains:
+        if d.startswith("*."):
+            print(json.dumps({"ok": False, "error": "wildcard requires DNS-01 (not in this build)"}))
+            return 2
+        if not valid_domain(d):
+            print(json.dumps({"ok": False, "error": f"invalid domain: {d}"}))
+            return 2
+    host = re.sub(r"[^a-zA-Z0-9._-]+", "_", urllib.parse.urlparse(args.directory).netloc or "acme")
+    acct = Path(args.account_dir) / host
+    ensure_rsa_key(acct / "account.key")
+    client = AcmeClient(args.directory, acct / "account.key", acct / "account.url")
+    try:
+        meta = client.issue(domains, Path(args.webroot), Path(args.out_dir), args.email)
+        print(json.dumps({"ok": True, "message": args.cmd, **meta}))
+        return 0
+    except Exception as exc:  # noqa: BLE001 - CLI boundary
+        print(json.dumps({"ok": False, "error": str(exc)}))
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

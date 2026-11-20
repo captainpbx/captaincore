@@ -1,0 +1,25 @@
+[Unit]
+Description=CaptainPBX AMI and CEL event ingest
+Documentation=https://github.com/captainpbx/captainpbx-distro
+After=network.target mariadb.service asterisk.service
+
+[Service]
+Type=simple
+User=captain
+Group=captain
+EnvironmentFile=-/etc/captainpbx/captain.env
+WorkingDirectory=/opt/captainpbx
+# Long-running poll loop (sleeps when idle). Restart= is for crashes only.
+# Do not put ingest on PHP-FPM. Use: captain events ingest --once for a single pass.
+ExecStart=/opt/captainpbx/bin/captain events ingest
+Restart=always
+RestartSec=5
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/captainpbx /var/log/captainpbx
+
+[Install]
+WantedBy=multi-user.target

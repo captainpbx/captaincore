@@ -1,0 +1,30 @@
+; CaptainPBX PHP-FPM pool - copy to /etc/php/8.4/fpm/pool.d/captain.conf
+; Request path runs as captain. Do not use www-data, asterisk, or root for this pool.
+
+[captain]
+user = captain
+group = captain
+listen = /run/php/php-fpm-captain.sock
+listen.owner = www-data
+listen.group = www-data
+listen.mode = 0660
+
+pm = dynamic
+pm.max_children = 20
+pm.start_servers = 2
+pm.min_spare_servers = 1
+pm.max_spare_servers = 4
+
+chdir = /opt/captainpbx
+
+php_admin_value[disable_functions] = exec,passthru,shell_exec,system,proc_open,popen,pcntl_exec,dl
+php_admin_flag[allow_url_include] = off
+php_admin_flag[expose_php] = off
+php_admin_value[open_basedir] = /opt/captainpbx:/var/lib/captainpbx:/var/spool/asterisk:/var/log/captainpbx:/run/captainpbx:/tmp:/dev:/proc
+php_admin_value[upload_tmp_dir] = /var/lib/captainpbx/tmp
+php_admin_value[sys_temp_dir] = /var/lib/captainpbx/tmp
+php_admin_value[session.save_handler] = redis
+; session.save_path is set when Framework exists; do not use world-writable files.
+
+catch_workers_output = yes
+php_admin_value[error_log] = /var/log/captainpbx/php-fpm.log

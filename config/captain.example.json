@@ -1,0 +1,25 @@
+{
+  "app": {
+    "name": "CaptainPBX",
+    "phase": 16,
+    "php_foundation": "symfony",
+    "public_url": "https://pbx.example.com"
+  },
+  "runtime": {
+    "user": "captain",
+    "asterisk_user": "asterisk",
+    "asterisk_lts": 22
+  },
+  "paths": {
+    "state": "/var/lib/captainpbx",
+    "logs": "/var/log/captainpbx",
+    "generated_asterisk": "/var/lib/captainpbx/asterisk"
+  },
+  "modules": {
+    "root": "modules",
+    "loading_enabled": true
+  },
+  "tenancy": {
+    "mode": "shared_schema_tenant_id"
+  }
+}

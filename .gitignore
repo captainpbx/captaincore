@@ -1,0 +1,41 @@
+# Dependencies and build
+/vendor/
+/frontend/node_modules/
+/jobs-worker/node_modules/
+/portal-events/node_modules/
+/frontend/dist/
+/frontend/coverage/
+/var/cache/*
+/var/log/*
+/var/tmp/*
+!/var/cache/.gitkeep
+!/var/log/.gitkeep
+!/var/tmp/.gitkeep
+
+# Environment and secrets
+.env
+.env.local
+.env.*.local
+/etc-captainpbx/
+*.pem
+*.key
+!deploy/**/*.example
+
+# Tests and tooling
+**/__pycache__/
+*.py[cod]
+/.phpunit.cache/
+/phpunit.result.cache
+/coverage/
+/.phpunit.result.cache
+
+# Editors and OS
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
+
+# Composer / npm dumps
+/auth.json
+npm-debug.log*

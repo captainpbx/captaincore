@@ -1,0 +1,19 @@
+CaptainPBX GeoIP data — DB-IP Lite
+=================================
+
+This product includes IP geolocation data from DB-IP (https://db-ip.com),
+licensed under the Creative Commons Attribution 4.0 International License (CC BY 4.0).
+
+  https://creativecommons.org/licenses/by/4.0/
+  https://db-ip.com/db/lite.php
+
+Files installed at runtime (monthly Lite builds, downloaded as .mmdb.gz):
+  dbip-city-lite.mmdb
+  dbip-asn-lite.mmdb
+  dbip-country-lite.mmdb  (optional fallback)
+
+Required attribution when features use this data:
+  "IP Geolocation by DB-IP" linking to https://db-ip.com
+
+The MMDB reader under src/geoip/MaxMind is Apache-2.0 (file format library only;
+this is not MaxMind GeoLite2 data).

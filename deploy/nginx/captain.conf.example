@@ -1,0 +1,43 @@
+# CaptainPBX Nginx example - copy to /etc/nginx/sites-available/captainpbx
+# Adjust root paths if the application is not installed under /opt/captainpbx.
+# Captain Trust replaces the snakeoil certificate below once a certificate is issued.
+
+upstream captain_fpm {
+    server unix:/run/php/php-fpm-captain.sock;
+}
+
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name pbx.example.com;
+
+    ssl_certificate     /etc/ssl/certs/ssl-cert-snakeoil.pem;
+    ssl_certificate_key /etc/ssl/private/ssl-cert-snakeoil.key;
+
+    root /opt/captainpbx/frontend/dist;
+    index index.html;
+
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy strict-origin-when-cross-origin always;
+    add_header X-Frame-Options DENY always;
+
+    location /api/ {
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME /opt/captainpbx/app/public/index.php;
+        fastcgi_param DOCUMENT_ROOT /opt/captainpbx/app/public;
+        fastcgi_param HTTPS on;
+        fastcgi_pass captain_fpm;
+    }
+
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+
+    location ~ /\. {
+        deny all;
+    }
+
+    location ~* /(vendor|modules|var|config|\.env) {
+        deny all;
+    }
+}

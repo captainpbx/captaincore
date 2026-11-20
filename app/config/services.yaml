@@ -1,0 +1,527 @@
+parameters:
+    env(DATABASE_URL): ''
+    env(CAPTAIN_DB_QUERY_LOG): '0'
+    env(CAPTAIN_ARGON2_MEMORY): '65536'
+    env(CAPTAIN_ARGON2_TIME): '4'
+    env(CAPTAIN_AUTH_IDLE): '1800'
+    env(CAPTAIN_AUTH_ABSOLUTE): '43200'
+    env(CAPTAIN_AUTH_MAX_FAILED): '5'
+    env(CAPTAIN_AUTH_LOCK): '900'
+    env(CAPTAIN_ASTERISK_DIR): '%kernel.project_dir%/../var/asterisk'
+    env(CAPTAIN_LOG_PATH): '%kernel.project_dir%/../var/log/captainpbx-app.log'
+    env(CAPTAIN_MODULES_DIR): '%kernel.project_dir%/../../captainpbx-modules'
+    env(CAPTAIN_MAIL_ENABLED): '1'
+    env(CAPTAIN_MAIL_HOST): '127.0.0.1'
+    env(CAPTAIN_MAIL_PORT): '25'
+    env(CAPTAIN_MAIL_FROM): 'noreply@captainpbx.local'
+    env(CAPTAIN_MAIL_USER): ''
+    env(CAPTAIN_MAIL_PASSWORD): ''
+    env(CAPTAIN_MAIL_ENCRYPTION): 'none'
+    env(CAPTAIN_MAIL_FROM_NAME): 'CaptainPBX'
+    env(REDIS_URL): 'redis://127.0.0.1:6379'
+    env(CAPTAIN_SYSTEM_AGENT_SOCKET): '/run/captainpbx/system-agent.sock'
+    env(CAPTAIN_DATADIR): '/var/lib/captainpbx'
+    env(CAPTAIN_CHANNEL_INDEX_URL): 'https://raw.githubusercontent.com/captainpbx/captainpbx-release/master/channel/v1/index.json'
+    env(CAPTAIN_CHANNEL_PUBLIC_KEY): '/usr/src/captainpbx-release/keys/channel-v1.pub'
+    env(CAPTAIN_CHANNEL_MODULES_DIR): '/opt/captainpbx/modules'
+    env(CAPTAIN_RELEASE_DIR): '/usr/src/captainpbx-release'
+    env(CAPTAIN_CORE_VERSION): '1.0.1'
+    # Prefer CAPTAIN_GEOIP_DIR when set; otherwise {CAPTAIN_DATADIR}/geoip (no host-specific paths).
+    captain.data_dir: '%env(CAPTAIN_DATADIR)%'
+    captain.geoip_dir_from_data: '%captain.data_dir%/geoip'
+    captain.geoip_dir: '%env(default:captain.geoip_dir_from_data:CAPTAIN_GEOIP_DIR)%'
+    captain.modules_dir: '%env(CAPTAIN_MODULES_DIR)%'
+    captain.framework_database_dir: '%kernel.project_dir%/../database'
+
+services:
+    _defaults:
+        autowire: true
+        autoconfigure: true
+
+    _instanceof:
+        CaptainPbx\CaptainCore\Config\ConfigProvider:
+            tags: ['captain.config_provider']
+        CaptainPbx\CaptainCore\Dialplan\DialplanProvider:
+            tags: ['captain.dialplan_provider']
+        CaptainPbx\CaptainCore\Destination\DestinationCategoryProvider:
+            tags: ['captain.destination_category']
+        CaptainPbx\CaptainCore\FeatureCode\FeatureCodeProvider:
+            tags: ['captain.feature_code_provider']
+        CaptainPbx\CaptainCore\Events\DomainEventConsumer:
+            tags: ['captain.event_consumer']
+        CaptainPbx\CaptainCore\Asterisk\FeatureStateRehydrate:
+            tags: ['captain.feature_state_rehydrate']
+        CaptainPbx\CaptainCore\Security\Identity\IdentityProvider:
+            tags: ['captain.identity_provider']
+        CaptainPbx\CaptainCore\Jobs\JobTypeProvider:
+            tags: ['captain.job_type_provider']
+        CaptainPbx\CaptainCore\Jobs\JobHandler:
+            tags: ['captain.job_handler']
+        CaptainPbx\CaptainCore\SystemWatch\WidgetProvider:
+            tags: ['captain.systemwatch_widget']
+        CaptainPbx\CaptainCore\Notification\PlatformHealthAlert:
+            tags: ['captain.platform_health_alert']
+        CaptainPbx\CaptainCore\DataPack\DataPackContributor:
+            tags: ['captain.datapack_contributor']
+
+    # Framework + module PHP trees are scanned by services_modules.php
+    # (lowercase directories; class names stay PascalCase).
+
+    CaptainPbx\CaptainCore\Http\CaptainCoreStatusController:
+        public: true
+        tags: ['controller.service_arguments']
+
+    CaptainPbx\CaptainCore\Http\ApiExceptionSubscriber:
+        arguments:
+            $debug: '%kernel.debug%'
+
+    CaptainPbx\CaptainCore\Http\NotificationController:
+        public: true
+        tags: ['controller.service_arguments']
+
+    CaptainPbx\CaptainCore\Mail\MailSettingsStore:
+        arguments:
+            $envEnabled: '%env(bool:CAPTAIN_MAIL_ENABLED)%'
+            $envHost: '%env(CAPTAIN_MAIL_HOST)%'
+            $envPort: '%env(int:CAPTAIN_MAIL_PORT)%'
+            $envFrom: '%env(CAPTAIN_MAIL_FROM)%'
+            $envUser: '%env(CAPTAIN_MAIL_USER)%'
+            $envPassword: '%env(CAPTAIN_MAIL_PASSWORD)%'
+            $envEncryption: '%env(CAPTAIN_MAIL_ENCRYPTION)%'
+            $envFromName: '%env(CAPTAIN_MAIL_FROM_NAME)%'
+
+    CaptainPbx\CaptainCore\Mail\Mailer:
+        class: CaptainPbx\CaptainCore\Mail\SettingsAwareMailer
+
+    CaptainPbx\CaptainCore\Database\Clock:
+        alias: CaptainPbx\CaptainCore\Database\SystemClock
+
+    CaptainPbx\CaptainCore\Database\Audit\AuditHook:
+        alias: CaptainPbx\Modules\Audit\Repository\DatabaseAuditHook
+
+    CaptainPbx\CaptainCore\Database\Retention\RetentionHook:
+        alias: CaptainPbx\CaptainCore\Database\Retention\NullRetentionHook
+
+    CaptainPbx\CaptainCore\Database\QueryLogger:
+        arguments:
+            $enabled: '%env(bool:CAPTAIN_DB_QUERY_LOG)%'
+
+    CaptainPbx\CaptainCore\Database\ConnectionFactory:
+        arguments:
+            $databaseUrl: '%env(DATABASE_URL)%'
+
+    CaptainPbx\CaptainCore\Database\Connection:
+        factory: ['@CaptainPbx\CaptainCore\Database\ConnectionFactory', 'create']
+
+    CaptainPbx\CaptainCore\Security\PasswordHasher:
+        arguments:
+            $memoryCost: '%env(int:CAPTAIN_ARGON2_MEMORY)%'
+            $timeCost: '%env(int:CAPTAIN_ARGON2_TIME)%'
+
+    CaptainPbx\CaptainCore\Security\AuthSession:
+        arguments:
+            $idleSeconds: '%env(int:CAPTAIN_AUTH_IDLE)%'
+            $absoluteSeconds: '%env(int:CAPTAIN_AUTH_ABSOLUTE)%'
+
+    CaptainPbx\CaptainCore\Security\SecretBox:
+        arguments:
+            $appSecret: '%env(APP_SECRET)%'
+
+    CaptainPbx\CaptainCore\Security\ApiToken\JwtService:
+        arguments:
+            $appSecret: '%env(APP_SECRET)%'
+            $accessTtlSeconds: 3600
+
+    CaptainPbx\CaptainCore\Security\ApiToken\ApiTokenDirectory:
+        alias: CaptainPbx\Modules\ApiTokens\Service\DatabaseApiTokenDirectory
+
+    CaptainPbx\CaptainCore\Security\ApiToken\ApiTokenIssuer:
+        alias: CaptainPbx\Modules\ApiTokens\Service\ModuleApiTokenIssuer
+
+    CaptainPbx\CaptainCore\Logging\AppLogger:
+        arguments:
+            $path: '%env(CAPTAIN_LOG_PATH)%'
+
+    CaptainPbx\CaptainCore\Config\ConfigurationManager:
+        arguments:
+            $providers: !tagged_iterator captain.config_provider
+            $outputDirectory: '%env(CAPTAIN_ASTERISK_DIR)%'
+
+    CaptainPbx\CaptainCore\Dialplan\DialplanManager:
+        arguments:
+            $providers: !tagged_iterator captain.dialplan_provider
+
+    CaptainPbx\CaptainCore\Destination\DestinationRegistry:
+        arguments:
+            $providers: !tagged_iterator captain.destination_category
+
+    CaptainPbx\CaptainCore\FeatureCode\FeatureCodeRegistry:
+        arguments:
+            $providers: !tagged_iterator captain.feature_code_provider
+
+    CaptainPbx\CaptainCore\FeatureCode\FeatureCodeOverrideStore:
+        alias: CaptainPbx\Modules\FeatureCodes\Service\DatabaseFeatureCodeOverrideStore
+
+    captain.destination.hangup:
+        class: CaptainPbx\CaptainCore\Destination\BuiltinDestinationCategory
+        arguments: ['hangup']
+        tags: ['captain.destination_category']
+
+    captain.destination.busy:
+        class: CaptainPbx\CaptainCore\Destination\BuiltinDestinationCategory
+        arguments: ['busy']
+        tags: ['captain.destination_category']
+
+    captain.destination.congestion:
+        class: CaptainPbx\CaptainCore\Destination\BuiltinDestinationCategory
+        arguments: ['congestion']
+        tags: ['captain.destination_category']
+
+    CaptainPbx\CaptainCore\Events\EventManager:
+        arguments:
+            $batchSize: 100
+
+    CaptainPbx\CaptainCore\Events\FanoutDomainEventPublisher:
+        arguments:
+            $consumers: !tagged_iterator captain.event_consumer
+
+    CaptainPbx\Modules\Asterisk\Service\AsteriskService:
+        arguments:
+            $featureStateRehydrates: !tagged_iterator captain.feature_state_rehydrate
+
+    CaptainPbx\CaptainCore\Events\DomainEventPublisher:
+        alias: CaptainPbx\CaptainCore\Events\FanoutDomainEventPublisher
+
+    CaptainPbx\CaptainCore\Events\CelSource:
+        alias: CaptainPbx\CaptainCore\Events\InMemoryCelSource
+
+    # Production: durable MariaDB buffer. Tests override to InMemoryAmiEventSource.
+    CaptainPbx\CaptainCore\Events\AmiEventSource:
+        alias: CaptainPbx\CaptainCore\Events\DurableAmiEventSource
+
+    CaptainPbx\CaptainCore\Events\RedisAmiEventBus:
+        arguments:
+            $redisUrl: '%env(REDIS_URL)%'
+
+    CaptainPbx\CaptainCore\Events\AmiEventBus:
+        alias: CaptainPbx\CaptainCore\Events\RedisAmiEventBus
+
+    CaptainPbx\CaptainCore\Presence\RedisPresenceBus:
+        arguments:
+            $redisUrl: '%env(REDIS_URL)%'
+
+    CaptainPbx\CaptainCore\Presence\PresenceBus:
+        alias: CaptainPbx\CaptainCore\Presence\RedisPresenceBus
+
+    CaptainPbx\CaptainCore\Cache\RedisSharedStore:
+        arguments:
+            $redisUrl: '%env(REDIS_URL)%'
+
+    CaptainPbx\CaptainCore\Cache\SharedStore:
+        alias: CaptainPbx\CaptainCore\Cache\RedisSharedStore
+
+    CaptainPbx\Modules\Queues\Live\RedisQueueLiveState:
+        arguments:
+            $redisUrl: '%env(REDIS_URL)%'
+
+    CaptainPbx\CaptainCore\Queue\QueueLiveState:
+        alias: CaptainPbx\Modules\Queues\Live\RedisQueueLiveState
+
+    CaptainPbx\CaptainCore\Queue\QueueDirectory:
+        alias: CaptainPbx\Modules\Queues\Service\QueueService
+
+    CaptainPbx\CaptainCore\Queue\QueueMembership:
+        alias: CaptainPbx\Modules\Queues\Service\QueueService
+
+    CaptainPbx\CaptainCore\Queue\QueueFacts:
+        alias: CaptainPbx\Modules\Queues\Service\QueueService
+
+    CaptainPbx\Modules\Queues\Port\CallCoach:
+        alias: CaptainPbx\Modules\Queues\Service\QueueCallCoach
+
+    CaptainPbx\Modules\Queues\Port\CallerControl:
+        alias: CaptainPbx\Modules\Queues\Service\QueueCallerControl
+
+    # Captain Remind: reminder code reaches the calling engine only through these ports.
+    CaptainPbx\Modules\CaptainRemind\Engine\Port\OutreachDispatcher:
+        alias: CaptainPbx\Modules\CaptainRemind\Engine\OutreachEngine
+    CaptainPbx\Modules\CaptainRemind\Engine\Port\OutreachSpeech:
+        alias: CaptainPbx\Modules\CaptainRemind\Engine\SpeechCache
+    CaptainPbx\Modules\CaptainRemind\Engine\Port\OutreachResultSink:
+        alias: CaptainPbx\Modules\CaptainRemind\Service\ReminderResultHandler
+    # The handler needs the engine and the engine reports to the handler; lazy breaks the loop.
+    CaptainPbx\Modules\CaptainRemind\Service\ReminderResultHandler:
+        lazy: true
+
+    CaptainPbx\CaptainCore\Presence\PresenceTelephony:
+        alias: CaptainPbx\CaptainCore\Presence\AmiPresenceTelephony
+
+    CaptainPbx\CaptainCore\Presence\PresenceRehydrate:
+        alias: CaptainPbx\Modules\Directory\Service\DirectoryPresenceRehydrate
+
+    CaptainPbx\CaptainCore\Presence\PresenceBlfMirror:
+        alias: CaptainPbx\Modules\Directory\Service\PresenceService
+
+    CaptainPbx\CaptainCore\Events\AmiHotFanout:
+        alias: CaptainPbx\Modules\Directory\Service\CallBlfHotFanout
+
+    CaptainPbx\CaptainCore\Asterisk\AmiConnectionConfig:
+        alias: CaptainPbx\Modules\Asterisk\Ami\AsteriskAmiConnectionConfig
+
+    CaptainPbx\CaptainCore\Asterisk\AmiClient:
+        alias: CaptainPbx\CaptainCore\Asterisk\SocketAmiClient
+
+    CaptainPbx\CaptainCore\Asterisk\AriClient:
+        alias: CaptainPbx\CaptainCore\Asterisk\FakeAriClient
+
+    CaptainPbx\CaptainCore\Asterisk\FakeAmiClient:
+        public: true
+
+    CaptainPbx\CaptainCore\Events\InMemoryCelSource:
+        public: true
+
+    CaptainPbx\CaptainCore\Events\InMemoryAmiEventSource:
+        public: true
+
+    CaptainPbx\CaptainCore\Events\DurableAmiEventSource:
+        public: true
+
+    CaptainPbx\CaptainCore\Http\NavController:
+        public: true
+        tags: ['controller.service_arguments']
+
+    CaptainPbx\CaptainCore\Http\I18nController:
+        public: true
+        tags: ['controller.service_arguments']
+
+    CaptainPbx\CaptainCore\Http\ModuleFrontendController:
+        public: true
+        tags: ['controller.service_arguments']
+
+    CaptainPbx\CaptainCore\Http\JobsController:
+        public: true
+        tags: ['controller.service_arguments']
+
+    CaptainPbx\CaptainCore\Tenancy\TenantLookup:
+        alias: CaptainPbx\Modules\Tenants\Repository\TenantRepository
+
+    CaptainPbx\CaptainCore\Tenancy\TenantMembershipChecker:
+        alias: CaptainPbx\Modules\Users\Rbac\MembershipDirectory
+
+    CaptainPbx\CaptainCore\Tenancy\TenantAccessList:
+        alias: CaptainPbx\Modules\Users\Rbac\MembershipDirectory
+
+    CaptainPbx\CaptainCore\Security\PermissionResolver:
+        alias: CaptainPbx\Modules\Users\Rbac\TenantPermissionResolver
+
+    CaptainPbx\CaptainCore\Security\IdentityRefresher:
+        alias: CaptainPbx\Modules\Auth\Service\AuthService
+
+    CaptainPbx\CaptainCore\Security\AccountProvisioner:
+        alias: CaptainPbx\Modules\Auth\Service\AuthService
+
+    CaptainPbx\CaptainCore\Security\AccountDirectory:
+        alias: CaptainPbx\Modules\Auth\Account\AccountRepository
+
+    CaptainPbx\CaptainCore\Security\UserIdentityDirectory:
+        alias: CaptainPbx\Modules\Users\Identity\UserIdentityBinder
+
+    CaptainPbx\CaptainCore\Security\PortalHandoff:
+        alias: CaptainPbx\Modules\Portal\Service\PortalHandoffService
+
+    CaptainPbx\CaptainCore\Telephony\ExtensionLookup:
+        alias: CaptainPbx\Modules\Extensions\Service\ExtensionService
+
+    CaptainPbx\CaptainCore\Telephony\ExtensionDialHints:
+        alias: CaptainPbx\Modules\Extensions\Service\ExtensionService
+
+    CaptainPbx\CaptainCore\Security\UserLookup:
+        alias: CaptainPbx\Modules\Users\Service\UserService
+
+    CaptainPbx\CaptainCore\Telephony\DeviceDirectory:
+        alias: CaptainPbx\Modules\Devices\Repository\DeviceStore
+
+    CaptainPbx\CaptainCore\Telephony\SipIdentityRemap:
+        alias: CaptainPbx\Modules\Devices\Service\DeviceService
+
+    CaptainPbx\CaptainCore\Telephony\TrunkDirectory:
+        alias: CaptainPbx\Modules\Trunks\Service\TrunkService
+
+    CaptainPbx\CaptainCore\Telephony\TrunkLinkCleanup:
+        alias: CaptainPbx\Modules\Outbound\Repository\OutboundTrunkLinkCleanup
+
+    CaptainPbx\CaptainCore\Security\LinkedUserDirectory:
+        alias: CaptainPbx\Modules\Users\Repository\LinkedUserStore
+
+    CaptainPbx\CaptainCore\Tenancy\TeamDirectory:
+        alias: CaptainPbx\Modules\Groups\Service\GroupsTeamDirectory
+
+    CaptainPbx\CaptainCore\Security\MfaDirectory:
+        alias: CaptainPbx\Modules\Auth\Service\AuthMfaDirectory
+
+    CaptainPbx\CaptainCore\Security\UserExtensionScope:
+        alias: CaptainPbx\Modules\Users\Repository\UserExtensionScopeStore
+
+    CaptainPbx\CaptainCore\Security\PasswordAuthenticator:
+        alias: CaptainPbx\Modules\Auth\Service\AuthService
+
+    CaptainPbx\CaptainCore\Telephony\CallRecordScope:
+        alias: CaptainPbx\Modules\CDR\Service\OwnCallRecordScope
+
+    CaptainPbx\CaptainCore\Telephony\ExtensionSelfService:
+        alias: CaptainPbx\Modules\Extensions\Service\ExtensionSelfServiceStore
+
+    CaptainPbx\CaptainCore\Telephony\VoicemailSelfService:
+        alias: CaptainPbx\Modules\Voicemail\Service\VoicemailSelfInbox
+
+    CaptainPbx\CaptainCore\Telephony\SoftphoneBootstrap:
+        alias: CaptainPbx\Modules\Webrtc\Service\WebrtcService
+
+    CaptainPbx\CaptainCore\Telephony\RecentCallList:
+        alias: CaptainPbx\Modules\CDR\Service\CdrService
+
+    # Module backend trees are loaded by services_modules.php (auto-discover).
+    # Controllers are tagged by TagModuleControllersPass.
+
+    CaptainPbx\Modules\Auth\Service\AuthService:
+        arguments:
+            $maxFailedLogins: '%env(int:CAPTAIN_AUTH_MAX_FAILED)%'
+            $lockSeconds: '%env(int:CAPTAIN_AUTH_LOCK)%'
+
+    CaptainPbx\Modules\Auth\Identity\IdentityProviderCatalog:
+        arguments:
+            $providers: !tagged_iterator captain.identity_provider
+
+    CaptainPbx\CaptainCore\Jobs\JobTypeCatalog:
+        arguments:
+            $providers: !tagged_iterator captain.job_type_provider
+
+    CaptainPbx\CaptainCore\Jobs\JobExecutor:
+        arguments:
+            $handlers: !tagged_iterator captain.job_handler
+
+    CaptainPbx\CaptainCore\DataPack\DataPackCatalog:
+        arguments:
+            $contributors: !tagged_iterator captain.datapack_contributor
+
+    CaptainPbx\CaptainCore\Bulk\BulkSheetCatalog:
+        arguments:
+            $providers: !tagged_iterator captain.bulk_sheet_provider
+
+    CaptainPbx\CaptainCore\Ops\UnixSystemAgent:
+        arguments:
+            $socketPath: '%env(CAPTAIN_SYSTEM_AGENT_SOCKET)%'
+
+    CaptainPbx\CaptainCore\Ops\SystemAgent:
+        alias: CaptainPbx\CaptainCore\Ops\UnixSystemAgent
+
+    CaptainPbx\CaptainCore\Geoip\FilesystemMmdbGeoIpLookup:
+        arguments:
+            $databaseDir: '%captain.geoip_dir%'
+
+    CaptainPbx\CaptainCore\Geoip\Console\GeoipStatusCommand:
+        arguments:
+            $geoipDir: '%captain.geoip_dir%'
+
+    CaptainPbx\CaptainCore\Geoip\GeoIpLookup:
+        alias: CaptainPbx\CaptainCore\Geoip\FilesystemMmdbGeoIpLookup
+
+    CaptainPbx\CaptainCore\Media\MediaConvert:
+        arguments:
+            $environment: '%kernel.environment%'
+
+    CaptainPbx\CaptainCore\Ops\StackLogAccess:
+        public: true
+
+    CaptainPbx\CaptainCore\Ops\IntrusionBan:
+        alias: CaptainPbx\Modules\CaptainShield\Service\CaptainShieldIntrusionBan
+
+    CaptainPbx\CaptainCore\Telephony\CallingPolicyLookup:
+        alias: CaptainPbx\Modules\CallingPolicy\Service\CallingPolicyService
+
+    CaptainPbx\CaptainCore\Telephony\RtpMediaPorts:
+        alias: CaptainPbx\Modules\Asterisk\Service\AsteriskRtpMediaPorts
+
+    CaptainPbx\CaptainCore\Telephony\ApplianceMediaAddress:
+        alias: CaptainPbx\Modules\Asterisk\Service\AsteriskApplianceMediaAddress
+
+    CaptainPbx\CaptainCore\Telephony\BrowserIceServers:
+        alias: CaptainPbx\Modules\Asterisk\Service\GlobalSipBrowserIceServers
+
+    CaptainPbx\CaptainCore\I18n\UiLocaleOverride:
+        alias: CaptainPbx\Modules\Auth\I18n\PreferenceUiLocale
+
+    CaptainPbx\CaptainCore\Media\RecordingLocator:
+        alias: CaptainPbx\Modules\Recordings\Service\RecordingsService
+
+    CaptainPbx\CaptainCore\Media\RecordingPolicy:
+        alias: CaptainPbx\Modules\Recordings\Service\RecordingsService
+
+    CaptainPbx\CaptainCore\Media\TranscriptionRequest:
+        alias: CaptainPbx\Modules\CaptainAi\Service\CaptainAiTranscription
+
+    CaptainPbx\CaptainCore\Media\TranscriptLookup:
+        alias: CaptainPbx\Modules\CaptainAi\Service\CaptainAiTranscription
+
+    CaptainPbx\CaptainCore\Media\SpeechSynthesizer:
+        alias: CaptainPbx\Modules\CaptainAi\Service\CaptainAiSpeech
+
+    CaptainPbx\CaptainCore\Media\NullRecordingLocator:
+        autoconfigure: false
+
+    CaptainPbx\CaptainCore\Media\NullRecordingPolicy:
+        autoconfigure: false
+
+    CaptainPbx\CaptainCore\Telephony\PromptLookup:
+        alias: CaptainPbx\Modules\Sounds\Service\PromptService
+
+    CaptainPbx\CaptainCore\Telephony\MohClassLookup:
+        alias: CaptainPbx\Modules\Moh\Service\MohService
+
+    CaptainPbx\CaptainCore\Telephony\TenantParkingLot:
+        alias: CaptainPbx\Modules\Parking\Service\ParkingService
+
+    CaptainPbx\CaptainCore\Telephony\SoundLanguageLookup:
+        alias: CaptainPbx\Modules\Sounds\Service\SoundsService
+
+    # Voicemail module implements these so extensions/devices never import the module class.
+    CaptainPbx\CaptainCore\Telephony\VoicemailDialHints:
+        alias: CaptainPbx\Modules\Voicemail\Service\MailboxService
+    CaptainPbx\CaptainCore\Telephony\IvrCallPath:
+        alias: CaptainPbx\Modules\Ivr\Service\DatabaseIvrCallPath
+
+    CaptainPbx\CaptainCore\Telephony\VoicemailMailboxPort:
+        alias: CaptainPbx\Modules\Voicemail\Service\MailboxService
+
+    CaptainPbx\Modules\Voicemail\Service\MailboxService:
+        lazy: true
+
+    CaptainPbx\Modules\Voicemail\Service\VoicemailIngestService:
+        lazy: true
+
+    CaptainPbx\Modules\Voicemail\Service\GreetingService:
+        arguments:
+            $environment: '%kernel.environment%'
+        lazy: true
+
+    CaptainPbx\CaptainCore\Config\ApplyState:
+        alias: CaptainPbx\Modules\Asterisk\Service\AsteriskApplyState
+
+    CaptainPbx\CaptainCore\Config\UserDialplanPush:
+        alias: CaptainPbx\Modules\Asterisk\Service\LiveDialplanPush
+
+    CaptainPbx\CaptainCore\Jobs\BullmqJobQueue:
+        arguments:
+            $enqueueScript: '%kernel.project_dir%/../jobs-worker/enqueue.js'
+            $redisUrl: '%env(REDIS_URL)%'
+
+    CaptainPbx\CaptainCore\Jobs\JobQueue:
+        alias: CaptainPbx\CaptainCore\Jobs\BullmqJobQueue
+
+    CaptainPbx\Modules\System\Service\HealthService:
+        arguments:
+            $platformHealthAlerts: !tagged_iterator captain.platform_health_alert
+
+    CaptainPbx\Modules\SystemWatch\Service\SystemWatchService:
+        arguments:
+            $widgets: !tagged_iterator captain.systemwatch_widget

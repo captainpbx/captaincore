@@ -1,0 +1,12 @@
+; Include CaptainPBX-generated fragments. Keep this file root-owned.
+; Generated files live in /var/lib/captainpbx/asterisk (owner captain, group asterisk, 0640).
+;
+; Example from /etc/asterisk/pjsip.conf or a dedicated captain.conf:
+; #include /var/lib/captainpbx/asterisk/*.conf
+;
+; The appliance does this with #tryinclude stubs written by captain-asterisk-init.
+; Files appear after the first Sync & Apply (captain:asterisk:apply).
+
+#include /var/lib/captainpbx/asterisk/pjsip_captain.conf
+#include /var/lib/captainpbx/asterisk/extensions_captain.conf
+#include /var/lib/captainpbx/asterisk/musiconhold_captain.conf
