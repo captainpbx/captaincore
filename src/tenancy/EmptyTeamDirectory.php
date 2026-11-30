@@ -26,7 +26,7 @@ final class EmptyTeamDirectory implements TeamDirectory
         return ['id' => $teamId ?? '', 'name' => $name];
     }
 
-    public function teamsForUsers(array $userIds): array
+    public function teamsForUsers(array $userIds, ?string $tenantId = null): array
     {
         $out = [];
         foreach ($userIds as $id) {

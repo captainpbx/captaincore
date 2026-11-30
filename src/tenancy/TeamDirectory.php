@@ -31,8 +31,11 @@ interface TeamDirectory
     /**
      * Teams for a page of people. One query, keyed by user id. Missing users are omitted or [].
      *
+     * Uses the given organization, or the selected one when null (a platform admin can list
+     * an organization's people without selecting it).
+     *
      * @param list<string> $userIds
      * @return array<string, list<array{id: string, name: string}>>
      */
-    public function teamsForUsers(array $userIds): array;
+    public function teamsForUsers(array $userIds, ?string $tenantId = null): array;
 }

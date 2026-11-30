@@ -24,6 +24,11 @@ interface AccountProvisioner
      */
     public function updateLogin(string $accountId, array $fields): void;
 
+    /**
+     * Create a platform administrator account and return its id.
+     */
+    public function createPlatformAdmin(string $username, ?string $email, string $password, bool $readonly = false): string;
+
     public function setPassword(string $accountId, string $password): void;
 
     public function setAccountStatus(string $accountId, string $status): void;

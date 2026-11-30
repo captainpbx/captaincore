@@ -236,10 +236,10 @@ services:
     CaptainPbx\CaptainCore\Queue\QueueFacts:
         alias: CaptainPbx\Modules\Queues\Service\QueueService
 
-    CaptainPbx\Modules\Queues\Port\CallCoach:
+    CaptainPbx\CaptainCore\Queue\CallCoach:
         alias: CaptainPbx\Modules\Queues\Service\QueueCallCoach
 
-    CaptainPbx\Modules\Queues\Port\CallerControl:
+    CaptainPbx\CaptainCore\Queue\CallerControl:
         alias: CaptainPbx\Modules\Queues\Service\QueueCallerControl
 
     # Captain Remind: reminder code reaches the calling engine only through these ports.
@@ -319,6 +319,18 @@ services:
 
     CaptainPbx\CaptainCore\Security\AccountProvisioner:
         alias: CaptainPbx\Modules\Auth\Service\AuthService
+
+    CaptainPbx\CaptainCore\Security\UserSessionGate:
+        alias: CaptainPbx\Modules\Auth\Service\AuthService
+
+    CaptainPbx\CaptainCore\Security\AccountPreferences:
+        alias: CaptainPbx\Modules\Auth\Service\PreferenceService
+
+    CaptainPbx\CaptainCore\Ops\OperatorFirewall:
+        alias: CaptainPbx\Modules\CaptainShield\Service\FirewallService
+
+    CaptainPbx\CaptainCore\Asterisk\AsteriskOperations:
+        alias: CaptainPbx\Modules\Asterisk\Service\AsteriskService
 
     CaptainPbx\CaptainCore\Security\AccountDirectory:
         alias: CaptainPbx\Modules\Auth\Account\AccountRepository
