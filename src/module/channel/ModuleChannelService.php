@@ -490,7 +490,7 @@ final class ModuleChannelService
         if ($key !== '') {
             $candidates[] = dirname($key, 2) . '/channel/v1/index.json';
         }
-        $candidates[] = '/usr/src/captainpbx-release/channel/v1/index.json';
+        $candidates[] = '/usr/src/captainpbx-distro/channel/v1/index.json';
         foreach ($candidates as $path) {
             if (is_file($path)) {
                 return $path;

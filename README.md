@@ -101,8 +101,7 @@ Suites for each module are listed in `phpunit.xml.dist`.
 ## Related repositories
 
 - [captainpbx-modules](https://github.com/captainpbx/captainpbx-modules): product modules
-- [captainpbx-release](https://github.com/captainpbx/captainpbx-release): signed module packages for Captain Update Center
-- [captainpbx-distro](https://github.com/captainpbx/captainpbx-distro): introduction, architecture and admin guides
+- [captainpbx-distro](https://github.com/captainpbx/captainpbx-distro): introduction, architecture, admin guides, and signed module packages for Captain Update Center
 - [captainpbx-issues](https://github.com/captainpbx/captainpbx-issues): bug reports and feature requests
 
 ## Contributing

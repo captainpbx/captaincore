@@ -12,7 +12,7 @@ use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 
-#[AsCommand(name: 'captain:modules:release', description: 'Pack a signed module tarball into captainpbx-release (current + previous)')]
+#[AsCommand(name: 'captain:modules:release', description: 'Pack a signed module tarball into captainpbx-distro (current + previous)')]
 final class ReleaseCommand extends Command
 {
     public function __construct(
@@ -26,6 +26,7 @@ final class ReleaseCommand extends Command
         $this
             ->addArgument('id', InputArgument::OPTIONAL, 'module.json id (omit with --all)')
             ->addOption('all', null, InputOption::VALUE_NONE, 'Pack every implemented module')
+            ->addOption('bump', 'b', InputOption::VALUE_OPTIONAL, 'Increment version from the channel current (patch, minor, major). Default patch when the flag is present.', false)
             ->addOption('push', null, InputOption::VALUE_NONE, 'Commit out/ + index and push origin master (raw GitHub URLs)');
     }
 
@@ -38,7 +39,14 @@ final class ReleaseCommand extends Command
 
             return Command::FAILURE;
         }
-        $rows = $all ? $this->packager->releaseImplemented() : [$this->packager->release($id)];
+        try {
+            $bump = $this->bumpPart($input->getOption('bump'));
+        } catch (\InvalidArgumentException $e) {
+            $output->writeln('<error>' . $e->getMessage() . '</error>');
+
+            return Command::FAILURE;
+        }
+        $rows = $all ? $this->packager->releaseImplemented($bump) : [$this->packager->release($id, true, $bump)];
         foreach ($rows as $row) {
             $output->writeln(sprintf(
                 'packed %s %s sha256=%s',
@@ -58,9 +66,25 @@ final class ReleaseCommand extends Command
         return Command::SUCCESS;
     }
 
+    private function bumpPart(mixed $option): string
+    {
+        if ($option === false) {
+            return 'none';
+        }
+        if ($option === null || $option === '') {
+            return 'patch';
+        }
+        $part = strtolower(trim((string) $option));
+        if (!in_array($part, ['none', 'patch', 'minor', 'major'], true)) {
+            throw new \InvalidArgumentException('--bump must be patch, minor, or major');
+        }
+
+        return $part;
+    }
+
     /**
      * Publish files under out/ on master so catalog URLs work:
-     * https://raw.githubusercontent.com/captainpbx/captainpbx-release/master/out/{id}-{version}.tar.gz
+     * https://raw.githubusercontent.com/captainpbx/captainpbx-distro/master/out/{id}-{version}.tar.gz
      *
      * @param list<array<string, mixed>> $rows
      */
@@ -69,7 +93,7 @@ final class ReleaseCommand extends Command
         $index = (string) ($rows[0]['index'] ?? '');
         $repo = $index !== '' ? dirname($index, 3) : '';
         if ($repo === '' || !is_dir($repo . '/.git')) {
-            $output->writeln('<error>captainpbx-release is not a git checkout; files stay in the release folder</error>');
+            $output->writeln('<error>captainpbx-distro is not a git checkout; files stay in the release folder</error>');
 
             return Command::FAILURE;
         }
@@ -119,7 +143,17 @@ final class ReleaseCommand extends Command
     private function runGit(array $cmd, OutputInterface $output): bool
     {
         $output->writeln(implode(' ', $cmd));
-        $proc = @proc_open($cmd, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        $env = getenv();
+        if (!is_array($env)) {
+            $env = [];
+        }
+        if (in_array('commit', $cmd, true)) {
+            $env['GIT_AUTHOR_NAME'] = 'CaptainPBX';
+            $env['GIT_AUTHOR_EMAIL'] = 'crew@captainpbx.com';
+            $env['GIT_COMMITTER_NAME'] = 'CaptainPBX';
+            $env['GIT_COMMITTER_EMAIL'] = 'crew@captainpbx.com';
+        }
+        $proc = @proc_open($cmd, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env);
         if (!is_resource($proc)) {
             $output->writeln('<error>unable to run git</error>');
 

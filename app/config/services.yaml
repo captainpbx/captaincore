@@ -21,10 +21,10 @@ parameters:
     env(REDIS_URL): 'redis://127.0.0.1:6379'
     env(CAPTAIN_SYSTEM_AGENT_SOCKET): '/run/captainpbx/system-agent.sock'
     env(CAPTAIN_DATADIR): '/var/lib/captainpbx'
-    env(CAPTAIN_CHANNEL_INDEX_URL): 'https://raw.githubusercontent.com/captainpbx/captainpbx-release/master/channel/v1/index.json'
-    env(CAPTAIN_CHANNEL_PUBLIC_KEY): '/usr/src/captainpbx-release/keys/channel-v1.pub'
+    env(CAPTAIN_CHANNEL_INDEX_URL): 'https://raw.githubusercontent.com/captainpbx/captainpbx-distro/master/channel/v1/index.json'
+    env(CAPTAIN_CHANNEL_PUBLIC_KEY): '/usr/src/captainpbx-distro/keys/channel-v1.pub'
     env(CAPTAIN_CHANNEL_MODULES_DIR): '/opt/captainpbx/modules'
-    env(CAPTAIN_RELEASE_DIR): '/usr/src/captainpbx-release'
+    env(CAPTAIN_RELEASE_DIR): '/usr/src/captainpbx-distro'
     env(CAPTAIN_CORE_VERSION): '1.0.1'
     # Prefer CAPTAIN_GEOIP_DIR when set; otherwise {CAPTAIN_DATADIR}/geoip (no host-specific paths).
     captain.data_dir: '%env(CAPTAIN_DATADIR)%'

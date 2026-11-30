@@ -48,6 +48,27 @@ final class Semver
     }
 
     /**
+     * Drop a pre-release suffix and increment major, minor, or patch.
+     */
+    public static function bump(string $version, string $part): string
+    {
+        $part = strtolower(trim($part));
+        $parsed = self::parse($version);
+        [$major, $minor, $patch] = $parsed['core'];
+        if ($part === 'major') {
+            return ($major + 1) . '.0.0';
+        }
+        if ($part === 'minor') {
+            return $major . '.' . ($minor + 1) . '.0';
+        }
+        if ($part === 'patch') {
+            return $major . '.' . $minor . '.' . ($patch + 1);
+        }
+
+        throw new \InvalidArgumentException('bump must be patch, minor, or major');
+    }
+
+    /**
      * @return array{core: array{0: int, 1: int, 2: int}, pre: string}
      */
     private static function parse(string $version): array

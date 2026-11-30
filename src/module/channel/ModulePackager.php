@@ -9,7 +9,7 @@ use RuntimeException;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 
 /**
- * Build a signed module tarball and a two-version channel index in captainpbx-release.
+ * Build a signed module tarball and a two-version channel index in captainpbx-distro.
  */
 final class ModulePackager
 {
@@ -21,7 +21,7 @@ final class ModulePackager
         'README.md',
     ];
 
-    private const PUBLIC_REPO = 'https://raw.githubusercontent.com/captainpbx/captainpbx-release/master';
+    private const PUBLIC_REPO = 'https://raw.githubusercontent.com/captainpbx/captainpbx-distro/master';
 
     public function __construct(
         private readonly ModuleCatalog $catalog,
@@ -35,7 +35,7 @@ final class ModulePackager
     /**
      * @return array<string, mixed>
      */
-    public function release(string $id, bool $bumpZero = true): array
+    public function release(string $id, bool $bumpZero = true, string $bump = 'none'): array
     {
         $manifest = $this->catalog->get($id);
         if (!$manifest->implemented) {
@@ -50,10 +50,11 @@ final class ModulePackager
         if ($bumpZero && $version === '0.0.0') {
             $version = '1.0.0';
         }
+        $version = $this->applyBump($id, $version, $bump);
 
         $this->ensureReleaseLayout();
         $keys = $this->ensureKeys();
-        $stage = $this->releaseDirectory . '/.stage/' . $id;
+        $stage = rtrim(sys_get_temp_dir(), '/') . '/captain-module-pack/' . $id;
         $this->wipeDir($stage);
         if (!@mkdir($stage, 0750, true) && !is_dir($stage)) {
             throw new RuntimeException('Cannot create pack stage: ' . $stage);
@@ -95,6 +96,9 @@ final class ModulePackager
             'description' => $manifest->description,
             'depends' => $manifest->depends,
         ]);
+        if ($version !== Semver::normalize($manifest->version)) {
+            $this->writeSourceVersion($source, $version);
+        }
 
         return [
             'id' => $id,
@@ -110,14 +114,49 @@ final class ModulePackager
     /**
      * @return list<array<string, mixed>>
      */
-    public function releaseImplemented(): array
+    public function releaseImplemented(string $bump = 'none'): array
     {
         $out = [];
         foreach ($this->catalog->implemented() as $manifest) {
-            $out[] = $this->release($manifest->id);
+            $out[] = $this->release($manifest->id, true, $bump);
         }
 
         return $out;
+    }
+
+    private function applyBump(string $id, string $version, string $bump): string
+    {
+        $bump = strtolower(trim($bump));
+        if ($bump === '' || $bump === 'none') {
+            return $version;
+        }
+        $indexPath = $this->releaseDirectory . '/channel/v1/index.json';
+        $published = '';
+        if (is_file($indexPath)) {
+            $published = Semver::normalize((string) (ChannelIndex::fromJson((string) file_get_contents($indexPath))->current($id)?->version ?? ''));
+        }
+        if ($published !== '' && Semver::greaterThan($version, $published)) {
+            return $version;
+        }
+        $base = $published !== '' ? $published : $version;
+
+        return Semver::bump($base, $bump);
+    }
+
+    /**
+     * Change only the "version" value so the rest of module.json keeps its formatting.
+     */
+    private function writeSourceVersion(string $source, string $version): void
+    {
+        $path = $source . '/module.json';
+        $raw = (string) file_get_contents($path);
+        $next = preg_replace('/("version"\s*:\s*)"[^"]*"/', '${1}"' . $version . '"', $raw, 1, $count);
+        if (!is_string($next) || $count !== 1) {
+            throw new RuntimeException('No "version" field to update in ' . $path);
+        }
+        if (file_put_contents($path, $next) === false) {
+            throw new RuntimeException('Cannot write ' . $path);
+        }
     }
 
     private function ensureReleaseLayout(): void
@@ -142,6 +181,11 @@ final class ModulePackager
                 'secret' => trim((string) file_get_contents($secretPath)),
                 'public' => trim((string) file_get_contents($publicPath)),
             ];
+        }
+        if (is_file($publicPath) || is_file($secretPath)) {
+            throw new RuntimeException(
+                'Channel keypair is incomplete. Refusing to generate a new key (that would break appliances). Restore keys/channel-v1.secret next to channel-v1.pub.',
+            );
         }
         $pair = ChannelSigner::generateKeypair();
         file_put_contents($secretPath, $pair['secret'] . "\n");

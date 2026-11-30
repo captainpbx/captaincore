@@ -16,6 +16,10 @@ final class ChannelSemverTest extends TestCase
         self::assertFalse(Semver::greaterThan('1.0.0', '1.0.0'));
         self::assertTrue(Semver::greaterThan('1.0.0', '1.0.0-beta'));
         self::assertSame('1.0.0', Semver::normalize('v1.0.0'));
+        self::assertSame('1.0.2', Semver::bump('1.0.1', 'patch'));
+        self::assertSame('1.1.0', Semver::bump('1.0.9', 'minor'));
+        self::assertSame('2.0.0', Semver::bump('1.9.9', 'major'));
+        self::assertSame('1.0.1', Semver::bump('1.0.0-beta', 'patch'));
     }
 
     public function testIndexCurrentAndPrevious(): void
