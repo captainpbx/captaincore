@@ -17,7 +17,7 @@ final class ModuleManagerTest extends ApiTestCase
         $csrf = (string) $login['csrf'];
 
         $list = $this->api('GET', '/api/v1/system/modules');
-        self::assertCount(40, $list['modules']);
+        self::assertCount(48, $list['modules']);
         $byId = [];
         foreach ($list['modules'] as $row) {
             $byId[$row['id']] = $row;

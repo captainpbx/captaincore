@@ -67,10 +67,11 @@ final class StackLogCatalogTest extends TestCase
     public function testReadableFilesSkipsOpenBasedirBlockedPaths(): void
     {
         $catalog = new StackLogCatalog();
-        // Match appliance FPM pool: nginx logs are outside the jail.
+        // Match appliance FPM pool: nginx logs are outside the jail. The checkout itself stays
+        // inside it so PHPUnit can still load its own classes on a dev box.
         ini_set(
             'open_basedir',
-            '/opt/captainpbx:/var/lib/captainpbx:/var/log/captainpbx:/run/captainpbx:/tmp:/dev:/proc',
+            dirname(__DIR__, 2) . ':/opt/captainpbx:/var/lib/captainpbx:/var/log/captainpbx:/run/captainpbx:/tmp:/dev:/proc',
         );
         $readable = $catalog->readableFiles('web');
         foreach ($readable as $path) {

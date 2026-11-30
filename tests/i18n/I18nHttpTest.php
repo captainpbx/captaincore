@@ -61,7 +61,7 @@ final class I18nHttpTest extends ApiTestCase
         self::assertSame('Cargando…', $body['catalogs']['captaincore']['loading'] ?? null);
         self::assertSame('Bienvenido a {{title}}', $body['catalogs']['auth']['welcome'] ?? null);
         self::assertSame('Equipos', $body['catalogs']['groups']['nav.groups'] ?? null);
-        self::assertSame('SystemWatch', $body['catalogs']['systemwatch']['nav.systemwatch'] ?? null);
+        self::assertSame('Captain Watch', $body['catalogs']['systemwatch']['nav.systemwatch'] ?? null);
         self::assertSame('Inicio', $body['catalogs']['core']['nav.category.home'] ?? null);
     }
 
