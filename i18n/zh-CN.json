@@ -90,5 +90,15 @@
   "audio_slot.record.failed": "The recording could not be saved.",
   "audio_slot.record.name": "Name",
   "audio_slot.record.need_audio": "Record or choose a file first.",
-  "audio_slot.record.no_permission": "You need prompt write access to record."
+  "audio_slot.record.no_permission": "You need prompt write access to record.",
+  "profile.roleViewOnly": "平台管理员（只读）",
+  "banner.viewOnly": "只读。你可以打开所有页面，但修改、Sync & Apply 以及登录用户门户均已关闭。",
+  "field.help_click": "点击查看帮助",
+  "field.about_click": "关于 {{label}} — 点击查看帮助",
+  "apply.sync": "Sync & Apply",
+  "apply.syncing": "正在应用…",
+  "apply.done": "Asterisk 配置已应用",
+  "apply.failed": "Sync & Apply 失败",
+  "apply.help_pending": "将待处理的电话配置更改写入 Asterisk（拨号计划、SIP、媒体）。",
+  "apply.help_idle": "Asterisk 已包含最新保存的更改。"
 }

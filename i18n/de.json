@@ -90,5 +90,15 @@
   "audio_slot.record.failed": "The recording could not be saved.",
   "audio_slot.record.name": "Name",
   "audio_slot.record.need_audio": "Record or choose a file first.",
-  "audio_slot.record.no_permission": "You need prompt write access to record."
+  "audio_slot.record.no_permission": "You need prompt write access to record.",
+  "profile.roleViewOnly": "Plattformadmin (nur Ansicht)",
+  "banner.viewOnly": "Nur Ansicht. Sie können jede Seite öffnen. Änderungen, Sync & Apply und die Anmeldung in einem Benutzerportal sind ausgeschaltet.",
+  "field.help_click": "Klicken für Hilfe",
+  "field.about_click": "Über {{label}} – klicken für Hilfe",
+  "apply.sync": "Sync & Apply",
+  "apply.syncing": "Wird angewendet…",
+  "apply.done": "Asterisk-Konfiguration angewendet",
+  "apply.failed": "Sync & Apply fehlgeschlagen",
+  "apply.help_pending": "Ausstehende Telefonie-Änderungen nach Asterisk schreiben (Wählplan, SIP, Medien).",
+  "apply.help_idle": "Asterisk hat bereits die zuletzt gespeicherten Änderungen."
 }
