@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { BRAND_CHANGE_EVENT, readBrandName, readBrandProduct } from './theme';
 
 /** Matches `bin/captain` / `bin/captain` Symfony Console version. */
-export const APP_VERSION = '1.0.1';
+export const APP_VERSION = '1.1.0';
 
 /**
  * Appropriate Legal Notices required by the AGPL and by the additional terms

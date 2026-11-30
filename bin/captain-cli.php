@@ -33,5 +33,5 @@ $debug = (bool) ($_SERVER['APP_DEBUG'] ?? $_ENV['APP_DEBUG'] ?? ($env !== 'prod'
 $kernel = new Kernel($env, $debug);
 $application = new CaptainCliApplication($kernel);
 $application->setName('captain');
-$application->setVersion('1.0.0');
+$application->setVersion(trim((string) @file_get_contents(dirname(__DIR__) . '/VERSION')) ?: '1.0.0');
 exit($application->run());
