@@ -26,6 +26,7 @@ parameters:
     env(CAPTAIN_CHANNEL_MODULES_DIR): '/opt/captainpbx/modules'
     env(CAPTAIN_RELEASE_DIR): '/usr/src/captainpbx-distro'
     env(CAPTAIN_CORE_VERSION): '1.1.0'
+    env(CAPTAIN_PORTAL_READONLY): '0'
     # Prefer CAPTAIN_GEOIP_DIR when set; otherwise {CAPTAIN_DATADIR}/geoip (no host-specific paths).
     captain.data_dir: '%env(CAPTAIN_DATADIR)%'
     captain.geoip_dir_from_data: '%captain.data_dir%/geoip'

@@ -5,6 +5,8 @@ export type AuthUser = {
   is_platform_admin: boolean;
   /** Platform administrator who can view every screen and cannot change anything. */
   platform_readonly?: boolean;
+  /** Portal session on a public-demo appliance: view and play only. */
+  portal_readonly?: boolean;
   permissions?: string[];
 };
 

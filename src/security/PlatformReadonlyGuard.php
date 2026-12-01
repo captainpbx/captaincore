@@ -33,7 +33,8 @@ final class PlatformReadonlyGuard
         return isset(self::ALLOW[$method . ' ' . $path]);
     }
 
-    private static function isSecretRead(string $path): bool
+    /** Reads that return a password or SIP secret. */
+    public static function isSecretRead(string $path): bool
     {
         return str_ends_with($path, '/sip-secret')
             || str_ends_with($path, '/web-password')
