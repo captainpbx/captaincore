@@ -102,6 +102,10 @@ final class CelNormalizer
             'LINKEDID_END' => 'call.linked_end',
             'DTMF' => 'call.dtmf',
             'LOCAL_OPTIMIZE', 'LOCAL_OPTIMIZE_BEGIN' => 'call.local_optimize',
+            'AI_START' => 'call.ai_start',
+            'AI_END' => 'call.ai_end',
+            'AI_TRANSFER' => 'call.ai_transfer',
+            'AI_SKIPPED' => 'call.ai_skipped',
             'USER_DEFINED' => 'call.user',
             '' => 'call.cel',
             default => '',
@@ -164,7 +168,7 @@ final class CelNormalizer
         return in_array($app, [
             'noop', 'set', 'mset', 'gosub', 'return', 'goto', 'gotoif', 'gotoiftime',
             'execif', 'verbose', 'progress', 'wait', 'ringing', 'answer', 'hangup',
-            'stackpop', 'macro', 'macroexclusive', 'while', 'endwhile', 'exitwhile',
+            'stackpop', 'gosubif', 'tryexec', 'celgenuserevent', 'macro', 'macroexclusive', 'while', 'endwhile', 'exitwhile',
             'if', 'endif', 'else', 'elseif', 'continuewhile',
         ], true);
     }

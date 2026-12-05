@@ -5,6 +5,7 @@
   "version": "1.0.0",
   "description": "CaptainPBX portal events WSS — presence fan-out (tenant-scoped Redis pub/sub)",
   "type": "module",
+  "scripts": { "test": "node --test test/" },
   "dependencies": {
     "ioredis": "^5.4.2",
     "ws": "^8.18.0"

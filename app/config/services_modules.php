@@ -47,6 +47,8 @@ return static function (ContainerConfigurator $container): void {
     $services->instanceof(WidgetProvider::class)->tag('captain.systemwatch_widget');
     $services->instanceof(PlatformHealthAlert::class)->tag('captain.platform_health_alert');
     $services->instanceof(DataPackContributor::class)->tag('captain.datapack_contributor');
+    $services->instanceof(\CaptainPbx\CaptainCore\Telephony\CallNoteProvider::class)->tag('captain.call_note_provider');
+    $services->instanceof(\CaptainPbx\CaptainCore\Telephony\CallLineQuality::class)->tag('captain.call_line_quality');
     $services->instanceof(BulkSheetProvider::class)->tag('captain.bulk_sheet_provider');
     $services->instanceof(\CaptainPbx\CaptainCore\Module\ModuleInstallListener::class)->tag('captain.module_install_listener');
 
@@ -138,6 +140,8 @@ return static function (ContainerConfigurator $container): void {
         'telephony/DeviceDirectory.php',
         'telephony/SipIdentityRemap.php',
         'telephony/NullSipIdentityRemap.php',
+        'telephony/CallLineQuality.php',
+        'telephony/CallNoteProvider.php',
         'telephony/CallRecordScope.php',
         'telephony/EmptyCallRecordScope.php',
         'telephony/ExtensionSelfService.php',
@@ -167,6 +171,7 @@ return static function (ContainerConfigurator $container): void {
         'jobs/JobInstance.php',
         'ops/SystemAgentResult.php',
         'media/SpeechSynthesizer.php',
+        'media/SpeechUsageSource.php',
         'media/NullSpeechSynthesizer.php',
         'mail/Mailer.php',
         'mail/MailRoute.php',
