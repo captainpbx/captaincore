@@ -290,6 +290,12 @@ final class EndpointName
         return 'tenant-' . $tenantSlug . '-ivr-' . strtolower($flowId);
     }
 
+    /** Per voice agent context; "run" is its subroutine, "s" its destination entry. */
+    public static function aiAgent(string $tenantSlug, string $agentId): string
+    {
+        return 'tenant-' . $tenantSlug . '-ai-' . strtolower($agentId);
+    }
+
     public static function ivrMenu(string $tenantSlug, string $flowId, string $nodeId): string
     {
         return self::ivr($tenantSlug, $flowId) . '-m-' . strtolower($nodeId);

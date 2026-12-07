@@ -56,6 +56,14 @@ final class StackServiceCatalog
                 'aliases' => ['captain-events', 'ami', 'cel'],
             ],
             [
+                'id' => 'agent-bridge',
+                'unit' => 'captain-agent-bridge',
+                'label' => 'Voice agent bridge',
+                'group' => 'voice',
+                'log_source' => 'voice',
+                'aliases' => ['captain-agent-bridge', 'voice-agent'],
+            ],
+            [
                 'id' => 'system-agent',
                 'unit' => 'captain-system-agent',
                 'label' => 'System agent',
