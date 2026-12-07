@@ -23,11 +23,11 @@ final class ModuleDiscoveryTest extends TestCase
         );
         $loader = new ModuleLoader($catalog);
 
-        self::assertCount(48, $catalog->all());
-        self::assertCount(47, $catalog->implemented());
+        self::assertCount(49, $catalog->all());
+        self::assertCount(48, $catalog->implemented());
         $implemented = array_map(static fn ($m) => $m->id, $catalog->implemented());
         self::assertSame([
-            'apitokens', 'asterisk', 'audit', 'auth', 'bulk', 'businesshours', 'callingpolicy', 'captainai', 'captaincode', 'captainconnect', 'captainremind', 'captainshield', 'captainsystem', 'cdr', 'certs', 'conferences', 'core', 'devices', 'directory', 'endpointwatch', 'extensions', 'featurecodes', 'groups', 'inbound', 'ivr', 'logs', 'moh', 'onboarding', 'outbound', 'paging', 'parking', 'portal', 'queuecommand', 'queuereports', 'queues', 'recordings', 'ringgroups', 'settings', 'sounds', 'system', 'systemwatch', 'tenants', 'trunks', 'users', 'vault', 'voicemail', 'webrtc',
+            'apitokens', 'asterisk', 'audit', 'auth', 'bulk', 'businesshours', 'callingpolicy', 'captainai', 'captaincode', 'captainconnect', 'captainimport', 'captainremind', 'captainshield', 'captainsystem', 'cdr', 'certs', 'conferences', 'core', 'devices', 'directory', 'endpointwatch', 'extensions', 'featurecodes', 'groups', 'inbound', 'ivr', 'logs', 'moh', 'onboarding', 'outbound', 'paging', 'parking', 'portal', 'queuecommand', 'queuereports', 'queues', 'recordings', 'ringgroups', 'settings', 'sounds', 'system', 'systemwatch', 'tenants', 'trunks', 'users', 'vault', 'voicemail', 'webrtc',
         ], $implemented);
         self::assertNotContains('ldap', $catalog->ids());
         self::assertNotContains('sso', $catalog->ids());
@@ -57,7 +57,7 @@ final class ModuleDiscoveryTest extends TestCase
         self::assertSame('phase-16', $payload['phase']);
         self::assertNotEmpty($payload['modules_discovered']);
         self::assertSame([
-            'apitokens', 'asterisk', 'audit', 'auth', 'bulk', 'businesshours', 'callingpolicy', 'captainai', 'captaincode', 'captainconnect', 'captainremind', 'captainshield', 'captainsystem', 'cdr', 'certs', 'conferences', 'core', 'devices', 'directory', 'endpointwatch', 'extensions', 'featurecodes', 'groups', 'inbound', 'ivr', 'logs', 'moh', 'onboarding', 'outbound', 'paging', 'parking', 'portal', 'queuecommand', 'queuereports', 'queues', 'recordings', 'ringgroups', 'settings', 'sounds', 'system', 'systemwatch', 'tenants', 'trunks', 'users', 'vault', 'voicemail', 'webrtc',
+            'apitokens', 'asterisk', 'audit', 'auth', 'bulk', 'businesshours', 'callingpolicy', 'captainai', 'captaincode', 'captainconnect', 'captainimport', 'captainremind', 'captainshield', 'captainsystem', 'cdr', 'certs', 'conferences', 'core', 'devices', 'directory', 'endpointwatch', 'extensions', 'featurecodes', 'groups', 'inbound', 'ivr', 'logs', 'moh', 'onboarding', 'outbound', 'paging', 'parking', 'portal', 'queuecommand', 'queuereports', 'queues', 'recordings', 'ringgroups', 'settings', 'sounds', 'system', 'systemwatch', 'tenants', 'trunks', 'users', 'vault', 'voicemail', 'webrtc',
         ], $payload['modules_booted']);
         self::assertTrue($payload['module_loading']);
         self::assertFalse($payload['security']['sso_implemented']);

@@ -82,6 +82,14 @@ final class Blueprint
         return $this;
     }
 
+    public function bigint(string $name): self
+    {
+        $this->columns[] = new Column($name, 'bigint', false, null, false);
+        $this->lastColumn = count($this->columns) - 1;
+
+        return $this;
+    }
+
     public function boolean(string $name): self
     {
         $this->columns[] = new Column($name, 'boolean', false, null, false);

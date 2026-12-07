@@ -70,6 +70,7 @@ final class SchemaCompiler
             'text' => 'TEXT',
             'json' => $driver === 'mysql' ? 'JSON' : 'TEXT',
             'integer' => $driver === 'mysql' ? 'INT' : 'INTEGER',
+            'bigint' => $driver === 'mysql' ? 'BIGINT' : 'INTEGER',
             'boolean' => $driver === 'mysql' ? 'TINYINT(1)' : 'INTEGER',
             'datetime' => $driver === 'mysql' ? 'DATETIME(6)' : 'TEXT',
             default => throw new DatabaseException('Unknown column type: ' . $column->type),

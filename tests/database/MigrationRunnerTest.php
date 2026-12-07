@@ -91,7 +91,7 @@ final class MigrationRunnerTest extends TestCase
             ),
         );
 
-        self::assertSame(117, $runner->migrate());
+        self::assertSame(126, $runner->migrate());
         self::assertTrue($harness->schema->hasTable(MigrationRunner::TABLE));
         self::assertTrue($harness->schema->hasTable(MigrationRunner::MODULES_TABLE));
         self::assertTrue($harness->schema->hasTable('auth_accounts'));

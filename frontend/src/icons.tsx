@@ -674,6 +674,7 @@ export function iconForPath(path: string, itemId?: string): (props: IconProps) =
   if (path.startsWith('/captain-code')) return IconBeacon;
   if (path.startsWith('/calling-policy')) return IconCallingPolicy;
   if (path.startsWith('/inbound') || path.startsWith('/outbound') || path.startsWith('/announcements')) return IconCalls;
+  if (path.startsWith('/captain-import')) return IconSystem;
   if (path.startsWith('/captain-ai') || path.startsWith('/captain-ai-tenant')) return IconCaptainAi;
   if (path.startsWith('/captain-shield') || path.startsWith('/asterisk')) return IconShield;
   if (path.startsWith('/webrtc')) return IconHeadset;

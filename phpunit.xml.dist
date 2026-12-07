@@ -67,5 +67,6 @@
         <testsuite name="CaptainRemind"><directory>../captainpbx-modules/captainremind/tests</directory></testsuite>
         <testsuite name="CaptainCode"><directory>../captainpbx-modules/captaincode/tests</directory></testsuite>
         <testsuite name="CaptainConnect"><directory>../captainpbx-modules/captainconnect/tests</directory></testsuite>
+        <testsuite name="CaptainImport"><directory>../captainpbx-modules/captainimport/tests</directory></testsuite>
     </testsuites>
 </phpunit>

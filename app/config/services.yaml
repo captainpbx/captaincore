@@ -64,6 +64,10 @@ services:
             tags: ['captain.platform_health_alert']
         CaptainPbx\CaptainCore\DataPack\DataPackContributor:
             tags: ['captain.datapack_contributor']
+        CaptainPbx\CaptainCore\Importing\ImportTarget:
+            tags: ['captain.import_target']
+        CaptainPbx\CaptainCore\Importing\ImportMediaTarget:
+            tags: ['captain.import_media_target']
 
     # Framework + module PHP trees are scanned by services_modules.php
     # (lowercase directories; class names stay PascalCase).
@@ -420,6 +424,14 @@ services:
     CaptainPbx\CaptainCore\Bulk\BulkSheetCatalog:
         arguments:
             $providers: !tagged_iterator captain.bulk_sheet_provider
+
+    CaptainPbx\CaptainCore\Importing\ImportTargetRegistry:
+        arguments:
+            $targets: !tagged_iterator captain.import_target
+
+    CaptainPbx\CaptainCore\Importing\ImportMediaTargetRegistry:
+        arguments:
+            $targets: !tagged_iterator captain.import_media_target
 
     CaptainPbx\CaptainCore\Ops\UnixSystemAgent:
         arguments:

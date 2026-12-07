@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace CaptainPbx\CaptainCore\Security;
 
 use CaptainPbx\CaptainCore\Database\Clock;
+use CaptainPbx\CaptainCore\Database\Tenant\TenantContext;
+use CaptainPbx\CaptainCore\Tenancy\CurrentTenant;
+use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestStack;
 
 final class AuthSession
@@ -89,16 +92,18 @@ final class AuthSession
         return is_string($state) ? $state : self::MFA_OK;
     }
 
-    /** Request-scoped principal (Bearer API token) - does not touch the PHP session. */
+    /** Request-scoped principal (Bearer API token / job worker) - does not touch the PHP session. */
     public function establishRequest(Identity $identity, ?string $tenantId = null): void
     {
         $request = $this->requestStack->getCurrentRequest();
         if ($request === null) {
-            throw new AuthenticationException('No request for API token identity');
+            $request = Request::create('/');
+            $this->requestStack->push($request);
         }
         $request->attributes->set(self::REQUEST_IDENTITY, $identity);
         if ($tenantId !== null && $tenantId !== '') {
             $request->attributes->set(self::REQUEST_API_TOKEN_TENANT, $tenantId);
+            $request->attributes->set(CurrentTenant::ATTRIBUTE, TenantContext::forTenant($tenantId));
         }
     }
 

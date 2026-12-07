@@ -112,6 +112,7 @@ final class YamlMigration implements Migration, OwnsTables
             'text' => $table->text($name),
             'json' => $table->json($name),
             'integer' => $table->integer($name),
+            'bigint' => $table->bigint($name),
             'boolean' => $table->boolean($name),
             'datetime' => $table->datetime($name),
             default => throw new MigrationException('Unknown column type "' . $type . '" in ' . $this->document->path),
@@ -158,6 +159,20 @@ final class YamlMigration implements Migration, OwnsTables
                 throw new MigrationException('alter entries need table in ' . $this->document->path);
             }
             $table = (string) $change['table'];
+            $modify = $change['change'] ?? [];
+            if (is_array($modify)) {
+                foreach ($modify as $column => $spec) {
+                    if (!is_string($column)) {
+                        continue;
+                    }
+                    $info = is_array($spec) ? $spec : ['type' => (string) $spec];
+                    $type = strtolower((string) ($info['type'] ?? ''));
+                    if ($type !== 'bigint' && $type !== 'integer') {
+                        throw new MigrationException('alter change supports integer|bigint in ' . $this->document->path);
+                    }
+                    $schema->modifyColumnType($table, $column, $type, !empty($info['nullable']));
+                }
+            }
             $add = $change['add'] ?? [];
             if (!is_array($add)) {
                 continue;
@@ -184,17 +199,17 @@ final class YamlMigration implements Migration, OwnsTables
                     );
                     continue;
                 }
-                if ($type === 'integer') {
+                if ($type === 'integer' || $type === 'bigint') {
                     $default = $info['default'] ?? null;
-                    $schema->addIntegerColumn(
-                        $table,
-                        $column,
-                        $nullable,
-                        is_int($default) || is_numeric($default) ? (int) $default : null,
-                    );
+                    $n = is_int($default) || is_numeric($default) ? (int) $default : null;
+                    if ($type === 'bigint') {
+                        $schema->addBigintColumn($table, $column, $nullable, $n);
+                    } else {
+                        $schema->addIntegerColumn($table, $column, $nullable, $n);
+                    }
                     continue;
                 }
-                throw new MigrationException('alter add supports string|boolean|integer in ' . $this->document->path);
+                throw new MigrationException('alter add supports string|boolean|integer|bigint in ' . $this->document->path);
             }
         }
     }

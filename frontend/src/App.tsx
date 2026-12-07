@@ -55,6 +55,7 @@ import { PagingPage } from '@modules/paging/frontend/PagingPage';
 import { SystemWatchPage } from '@modules/systemwatch/frontend/SystemWatchPage';
 import { VaultPage } from '@modules/vault/frontend/VaultPage';
 import { BulkPage } from '@modules/bulk/frontend/BulkPage';
+import { CaptainImportPage } from '@modules/captainimport/frontend/CaptainImportPage';
 import { CaptainAiPlatformPage } from '@modules/captainai/frontend/CaptainAiPlatformPage';
 import { CaptainAiTenantPage } from '@modules/captainai/frontend/CaptainAiTenantPage';
 import { EndpointWatchPage } from '@modules/endpointwatch/frontend/EndpointWatchPage';
@@ -996,6 +997,8 @@ function AppFrame({ onSessionKey }: { onSessionKey: (key: string) => void }) {
             <VaultPage />
           ) : page === '/captain-bulk' ? (
             <BulkPage />
+          ) : page === '/captain-import' ? (
+            <CaptainImportPage />
           ) : page === '/captain-ai' ? (
             <CaptainAiPlatformPage />
           ) : page === '/captain-ai-tenant' ? (

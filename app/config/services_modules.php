@@ -16,6 +16,8 @@ use CaptainPbx\CaptainCore\Notification\PlatformHealthAlert;
 use CaptainPbx\CaptainCore\Security\Identity\IdentityProvider;
 use CaptainPbx\CaptainCore\DataPack\DataPackContributor;
 use CaptainPbx\CaptainCore\Bulk\BulkSheetProvider;
+use CaptainPbx\CaptainCore\Importing\ImportMediaTarget;
+use CaptainPbx\CaptainCore\Importing\ImportTarget;
 
 /**
  * Register Captain Core src/ and every captainpbx-modules/{id}/backend tree for DI + Console.
@@ -47,7 +49,11 @@ return static function (ContainerConfigurator $container): void {
     $services->instanceof(WidgetProvider::class)->tag('captain.systemwatch_widget');
     $services->instanceof(PlatformHealthAlert::class)->tag('captain.platform_health_alert');
     $services->instanceof(DataPackContributor::class)->tag('captain.datapack_contributor');
+    $services->instanceof(\CaptainPbx\CaptainCore\Telephony\CallNoteProvider::class)->tag('captain.call_note_provider');
+    $services->instanceof(\CaptainPbx\CaptainCore\Telephony\CallLineQuality::class)->tag('captain.call_line_quality');
     $services->instanceof(BulkSheetProvider::class)->tag('captain.bulk_sheet_provider');
+    $services->instanceof(ImportTarget::class)->tag('captain.import_target');
+    $services->instanceof(ImportMediaTarget::class)->tag('captain.import_media_target');
     $services->instanceof(\CaptainPbx\CaptainCore\Module\ModuleInstallListener::class)->tag('captain.module_install_listener');
 
     foreach (captain_php_classes_in($root . '/src', [
@@ -138,6 +144,8 @@ return static function (ContainerConfigurator $container): void {
         'telephony/DeviceDirectory.php',
         'telephony/SipIdentityRemap.php',
         'telephony/NullSipIdentityRemap.php',
+        'telephony/CallLineQuality.php',
+        'telephony/CallNoteProvider.php',
         'telephony/CallRecordScope.php',
         'telephony/EmptyCallRecordScope.php',
         'telephony/ExtensionSelfService.php',
@@ -167,6 +175,7 @@ return static function (ContainerConfigurator $container): void {
         'jobs/JobInstance.php',
         'ops/SystemAgentResult.php',
         'media/SpeechSynthesizer.php',
+        'media/SpeechUsageSource.php',
         'media/NullSpeechSynthesizer.php',
         'mail/Mailer.php',
         'mail/MailRoute.php',

@@ -177,7 +177,35 @@ final class Schema
 
     public function addIntegerColumn(string $table, string $column, bool $nullable = false, ?int $default = null): void
     {
-        $type = $this->connection->driver() === 'mysql' ? 'INT' : 'INTEGER';
+        $this->addNumericColumn($table, $column, $this->connection->driver() === 'mysql' ? 'INT' : 'INTEGER', $nullable, $default);
+    }
+
+    public function addBigintColumn(string $table, string $column, bool $nullable = false, ?int $default = null): void
+    {
+        $this->addNumericColumn($table, $column, $this->connection->driver() === 'mysql' ? 'BIGINT' : 'INTEGER', $nullable, $default);
+    }
+
+    public function modifyColumnType(string $table, string $column, string $logicalType, bool $nullable = false): void
+    {
+        if ($this->connection->driver() !== 'mysql') {
+            return;
+        }
+        $sqlType = match ($logicalType) {
+            'bigint' => 'BIGINT',
+            'integer' => 'INT',
+            default => throw new \InvalidArgumentException('modifyColumnType supports integer|bigint'),
+        };
+        $this->connection->execRaw(sprintf(
+            'ALTER TABLE %s MODIFY COLUMN %s %s %s',
+            $this->connection->quoteIdentifier($table),
+            $this->connection->quoteIdentifier($column),
+            $sqlType,
+            $nullable ? 'NULL' : 'NOT NULL',
+        ));
+    }
+
+    private function addNumericColumn(string $table, string $column, string $type, bool $nullable, ?int $default): void
+    {
         $nullSql = $nullable ? 'NULL' : 'NOT NULL';
         $defaultSql = '';
         if ($default !== null) {
