@@ -23,4 +23,7 @@ interface PromptLookup
     public function listReady(TenantContext $context): array;
 
     public function exists(TenantContext $context, string $promptId): bool;
+
+    /** Duration in milliseconds when known, otherwise null. */
+    public function durationMs(TenantContext $context, string $promptId): ?int;
 }

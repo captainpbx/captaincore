@@ -12,6 +12,9 @@ final class FakeSpeechSynthesizer implements SpeechSynthesizer
 
     public bool $up = true;
 
+    /** PCM frames at 8 kHz (800 ≈ 0.1 s). */
+    public int $pcmFrames = 800;
+
     public function available(string $tenantId): bool
     {
         return $this->up;
@@ -32,7 +35,8 @@ final class FakeSpeechSynthesizer implements SpeechSynthesizer
         if (!is_dir($dir) && !mkdir($dir, 0750, true) && !is_dir($dir)) {
             return false;
         }
-        $samples = str_repeat("\0\0", 800);
+        $frames = max(1, $this->pcmFrames);
+        $samples = str_repeat("\0\0", $frames);
         $wav = 'RIFF' . pack('V', 36 + strlen($samples)) . 'WAVEfmt ' . pack('VvvVVvv', 16, 1, 1, 8000, 16000, 2, 16)
             . 'data' . pack('V', strlen($samples)) . $samples;
 

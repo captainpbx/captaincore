@@ -208,6 +208,18 @@ final class EndpointName
         return 'tenant-' . $tenantSlug . '-callstate';
     }
 
+    /** Per-desk greeting pick: sets CAPTAIN_GREET_OUT / CAPTAIN_GREET_IN. */
+    public static function answerGreetPick(string $tenantSlug): string
+    {
+        return 'tenant-' . $tenantSlug . '-greet-pick';
+    }
+
+    /** Dial U() / callstate Gosub: play the answer greeting on the called leg. */
+    public static function answerGreet(string $tenantSlug): string
+    {
+        return 'tenant-' . $tenantSlug . '-greet';
+    }
+
     /** Hangup handler / h-extension: always clear in-call BLF (Dial() next-priority is skipped on BYE). */
     public static function callClearContext(string $tenantSlug): string
     {

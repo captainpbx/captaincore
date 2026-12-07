@@ -131,15 +131,28 @@ final class ApiExceptionSubscriber implements EventSubscriberInterface
         if ($e instanceof ValidationException) {
             $fields = $e->errors();
             $first = '';
-            foreach ($fields as $codes) {
-                if (isset($codes[0]) && is_string($codes[0])) {
-                    $first = $codes[0];
-                    break;
+            $translated = [];
+            foreach ($fields as $name => $codes) {
+                $out = [];
+                if (!is_array($codes)) {
+                    $translated[$name] = $codes;
+                    continue;
                 }
+                foreach ($codes as $code) {
+                    if (!is_string($code)) {
+                        $out[] = $code;
+                        continue;
+                    }
+                    if ($first === '') {
+                        $first = $code;
+                    }
+                    $out[] = $this->validationMessage($code);
+                }
+                $translated[$name] = $out;
             }
             $event->setResponse(new JsonResponse([
                 'error' => 'validation',
-                'fields' => $fields,
+                'fields' => $translated,
                 'message' => $this->validationMessage($first),
             ], 422));
 

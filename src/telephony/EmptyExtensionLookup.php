@@ -21,6 +21,16 @@ final class EmptyExtensionLookup implements ExtensionLookup
         return [];
     }
 
+    public function numbersByTeam(string $tenantId): array
+    {
+        return [];
+    }
+
+    public function numbers(string $tenantId): array
+    {
+        return [];
+    }
+
     public function syncDisplayName(string $extensionId, string $displayName): void
     {
     }

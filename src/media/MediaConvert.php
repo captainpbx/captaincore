@@ -66,6 +66,80 @@ final class MediaConvert
         ];
     }
 
+    public function wavDurationMs(string $path): ?int
+    {
+        if (!is_file($path) || filesize($path) < 44) {
+            return null;
+        }
+        $fh = fopen($path, 'rb');
+        if ($fh === false) {
+            return null;
+        }
+        $header = fread($fh, 12);
+        if ($header === false || strlen($header) < 12 || substr($header, 0, 4) !== 'RIFF' || substr($header, 8, 4) !== 'WAVE') {
+            fclose($fh);
+            return null;
+        }
+        $rate = 0;
+        $channels = 0;
+        $bits = 0;
+        $dataBytes = 0;
+        $fileLen = filesize($path) ?: 0;
+        while (!feof($fh)) {
+            $chunk = fread($fh, 8);
+            if ($chunk === false || strlen($chunk) < 8) {
+                break;
+            }
+            $id = substr($chunk, 0, 4);
+            $size = unpack('V', substr($chunk, 4, 4))[1] ?? 0;
+            $size = (int) $size;
+            if ($id === 'fmt ') {
+                $fmt = fread($fh, min($size, 16));
+                if ($fmt !== false && strlen($fmt) >= 16) {
+                    $parsed = unpack('vfmt/vch/Vrate/Vbr/vba/vbits', $fmt);
+                    $channels = (int) ($parsed['ch'] ?? 0);
+                    $rate = (int) ($parsed['rate'] ?? 0);
+                    $bits = (int) ($parsed['bits'] ?? 0);
+                }
+                if ($size > 16) {
+                    fseek($fh, $size - 16, SEEK_CUR);
+                }
+                if ($size % 2 === 1) {
+                    fseek($fh, 1, SEEK_CUR);
+                }
+            } elseif ($id === 'data') {
+                $remain = max(0, $fileLen - (int) ftell($fh));
+                // 0xFFFFFFFF = streamed/unknown length; never treat as hours of audio.
+                if ($size === 0xFFFFFFFF || $size > $remain) {
+                    $dataBytes = $remain;
+                } else {
+                    $dataBytes = $size;
+                }
+                break;
+            } else {
+                fseek($fh, $size, SEEK_CUR);
+                if ($size % 2 === 1) {
+                    fseek($fh, 1, SEEK_CUR);
+                }
+            }
+        }
+        fclose($fh);
+        if ($rate <= 0 || $channels <= 0 || $bits <= 0 || $dataBytes <= 0) {
+            $bytes = $fileLen - 44;
+            if ($bytes <= 0) {
+                return 0;
+            }
+
+            return (int) round(($bytes / 16000) * 1000);
+        }
+        $bytesPerSec = $rate * $channels * (int) max(1, $bits / 8);
+        if ($bytesPerSec <= 0) {
+            return null;
+        }
+
+        return (int) round(($dataBytes / $bytesPerSec) * 1000);
+    }
+
     public function assertAllowedExtension(string $ext): void
     {
         $ext = strtolower($ext);

@@ -93,6 +93,9 @@ final class AmiEventNormalizer
         if (strcasecmp($name, 'CaptainCallingPolicy') === 0) {
             return $this->callingPolicy($row);
         }
+        if (strcasecmp($name, 'CaptainGreeting') === 0) {
+            return $this->greeting($row);
+        }
         if (strcasecmp($name, 'CaptainQueueOverflow') === 0) {
             return $this->queueOverflow($row);
         }
@@ -176,6 +179,40 @@ final class AmiEventNormalizer
                 'amd' => $clean($this->header($row, 'Amd', 'amd'), 16),
                 'dial_status' => $clean($this->header($row, 'Status', 'status'), 32),
                 'cause' => $clean($this->header($row, 'Cause', 'cause'), 16),
+                'linkedid' => $clean($this->header($row, 'Linkedid', 'linkedid'), 80),
+            ],
+        );
+    }
+
+    private function greeting(AmiEventRow $row): ?DomainEvent
+    {
+        $tenantId = $this->header($row, 'Tenant', 'tenant');
+        if ($tenantId === '' || !preg_match('/^[0-9A-HJKMNP-TV-Z]{26}$/i', $tenantId)) {
+            $tenantId = $this->resolveTenant($row) ?? '';
+        }
+        if ($tenantId === '') {
+            return null;
+        }
+        $state = strtolower(trim($this->header($row, 'State', 'state')));
+        if ($state !== 'failed') {
+            return null;
+        }
+        $kind = strtolower(trim($this->header($row, 'Kind', 'kind')));
+        if ($kind !== 'in' && $kind !== 'out') {
+            $kind = '';
+        }
+        $clean = static fn (string $v, int $max): string => substr(preg_replace('/[^A-Za-z0-9_.\-]/', '', $v) ?? '', 0, $max);
+
+        return new DomainEvent(
+            id: Ulid::generate(),
+            type: 'sounds.greeting',
+            tenantId: $tenantId,
+            source: 'ami',
+            celRowId: null,
+            ts: $row->ts,
+            payload: [
+                'state' => $state,
+                'kind' => $kind,
                 'linkedid' => $clean($this->header($row, 'Linkedid', 'linkedid'), 80),
             ],
         );

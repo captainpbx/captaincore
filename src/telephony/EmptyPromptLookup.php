@@ -22,4 +22,9 @@ final class EmptyPromptLookup implements PromptLookup
     {
         return false;
     }
+
+    public function durationMs(TenantContext $context, string $promptId): ?int
+    {
+        return null;
+    }
 }

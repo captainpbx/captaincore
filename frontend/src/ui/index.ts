@@ -37,3 +37,4 @@ export { ApiDocsLink } from './ApiDocsLink';
 export { RichTextEditor, toEditorHtml, htmlToPlain, type RichTextEditorHandle } from './RichTextEditor';
 export { Toggle } from './Toggle';
 export { AudioSlot, seedPromptLibrary, type PromptOption } from './AudioSlot';
+export { PromptPicker } from './PromptPicker';

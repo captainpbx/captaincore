@@ -39,6 +39,20 @@ interface ExtensionLookup
     public function compileHints(): array;
 
     /**
+     * Enabled extension numbers grouped by team id (empty team omitted).
+     *
+     * @return array<string, list<string>>
+     */
+    public function numbersByTeam(string $tenantId): array;
+
+    /**
+     * All enabled extension numbers in the tenant.
+     *
+     * @return list<string>
+     */
+    public function numbers(string $tenantId): array;
+
+    /**
      * Update display name only - does not sync the linked user (avoids a loop).
      */
     public function syncDisplayName(string $extensionId, string $displayName): void;
