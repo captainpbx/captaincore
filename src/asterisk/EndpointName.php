@@ -220,6 +220,12 @@ final class EndpointName
         return 'tenant-' . $tenantSlug . '-greet';
     }
 
+    /** Per-call agent pick: maps prompt ULID to greeting path. */
+    public static function answerGreetAgent(string $tenantSlug): string
+    {
+        return 'tenant-' . $tenantSlug . '-greet-agent';
+    }
+
     /** Hangup handler / h-extension: always clear in-call BLF (Dial() next-priority is skipped on BYE). */
     public static function callClearContext(string $tenantSlug): string
     {

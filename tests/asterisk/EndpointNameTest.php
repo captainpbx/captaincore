@@ -74,6 +74,7 @@ final class EndpointNameTest extends TestCase
         self::assertSame('tenant-office-callstate', EndpointName::callStateContext('office'));
         self::assertSame('tenant-office-greet-pick', EndpointName::answerGreetPick('office'));
         self::assertSame('tenant-office-greet', EndpointName::answerGreet('office'));
+        self::assertSame('tenant-office-greet-agent', EndpointName::answerGreetAgent('office'));
         self::assertSame('tenant-office-callclear', EndpointName::callClearContext('office'));
         self::assertSame('tenant-office-ring-device', EndpointName::ringDevice('office'));
         self::assertSame('tenant-office-queue-agent', EndpointName::queueAgent('office'));
