@@ -23,6 +23,7 @@ final class TenantWork
      */
     public function run(TenantContext $tenant, callable $fn): mixed
     {
+        $this->assertImportingCaller();
         $current = $this->requests->getCurrentRequest();
         if ($current !== null) {
             $prev = $current->attributes->get(CurrentTenant::ATTRIBUTE);
@@ -45,5 +46,20 @@ final class TenantWork
         } finally {
             $this->requests->pop();
         }
+    }
+
+    private function assertImportingCaller(): void
+    {
+        foreach (debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 16) as $frame) {
+            $class = (string) ($frame['class'] ?? '');
+            if ($class === self::class || $class === '') {
+                continue;
+            }
+            if (str_contains($class, '\\Importing\\')) {
+                return;
+            }
+        }
+
+        throw new \LogicException('TenantWork is only for Importing callers');
     }
 }
