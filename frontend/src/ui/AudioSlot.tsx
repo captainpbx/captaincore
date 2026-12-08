@@ -183,6 +183,40 @@ function TextEditor(p: Props & { autoFocus?: boolean; value?: string; onValue?: 
 }
 
 /** Captain AI | Record | Upload, plus "use a saved recording", in one dialog. */
+type TtsPrompt = { id: string; name: string };
+
+/*
+ * Speech for a slot is stored as a Sounds prompt. Never overwrite an existing prompt: it may be a
+ * recording picked from the library and used elsewhere. Reuse the one this slot made earlier for the
+ * same words and voice (same name, same text), otherwise add "<name> 2", "<name> 3", ...
+ */
+export async function ttsPrompt(base: string, text: string, voice: string): Promise<TtsPrompt> {
+  const name = (voice ? `${base} (${voice})` : base).slice(0, 120);
+  const ours = (n: string) => n === name || (n.startsWith(`${name} `) && /^\d+$/.test(n.slice(name.length + 1)));
+  const taken = new Set<string>();
+  const res = await api('GET', '/api/v1/prompts');
+  if (res.ok) {
+    const rows = ((res.data as { prompts?: unknown }).prompts ?? []) as { id?: string; name?: string; source?: string; tts_text?: string | null; status?: string }[];
+    for (const row of rows) {
+      const n = String(row.name ?? '');
+      taken.add(n.toLowerCase());
+      if (row.id && ours(n) && row.source === 'tts' && row.status === 'ready' && (row.tts_text ?? '').trim() === text) {
+        return { id: row.id, name: n };
+      }
+    }
+  }
+  let pick = name;
+  for (let i = 2; taken.has(pick.toLowerCase()) && i < 100; i++) {
+    pick = `${name} ${i}`;
+  }
+  const made = await api('POST', '/api/v1/prompts/tts', { name: pick, text, voice });
+  const prompt = (made.data as { prompt?: { id?: string; name?: string } }).prompt;
+  if (!made.ok || !prompt?.id) {
+    throw new Error(made.ok ? '' : formatApiError(made.data, ''));
+  }
+  return { id: prompt.id, name: prompt.name ?? pick };
+}
+
 function AudioDialog(p: Props & { onClose: () => void }) {
   const t = useT('captaincore');
   const list = usePromptLibrary();
@@ -208,6 +242,35 @@ function AudioDialog(p: Props & { onClose: () => void }) {
       setSample(res.data as { text: string; url: string | null });
     } catch (e) {
       setError((e as Error).message);
+    }
+  }
+
+  async function saveAi(): Promise<void> {
+    const trimmed = text.trim();
+    if (trimmed === '') {
+      throw new Error(t('audio_slot.audio.not_set_required'));
+    }
+    p.onText(trimmed);
+    // Placeholders are filled on each call; a stored clip would freeze the Listen sample.
+    const liveFill = /\{[a-z][a-z0-9_]{0,31}\}/.test(trimmed);
+    if (liveFill || trimmed.length > 500 || !p.aiAvailable) {
+      p.onPrompt(null);
+      p.onClose();
+      return;
+    }
+    setBusy(true);
+    try {
+      const prompt = await ttsPrompt(title.trim() || p.defaultName, trimmed, p.voice ?? '');
+      seedPromptLibrary([
+        ...library.filter((x) => x.id !== prompt.id),
+        { id: prompt.id, name: prompt.name, stream_url: `/api/v1/prompts/${prompt.id}/stream` },
+      ]);
+      p.onPrompt(prompt.id);
+      p.onClose();
+    } catch (e) {
+      throw new Error(e instanceof Error && e.message ? e.message : t('prompt_picker.tts_failed'));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -280,12 +343,8 @@ function AudioDialog(p: Props & { onClose: () => void }) {
           label: 'Captain AI',
           content: speechContent,
           saveLabel: t('audio_slot.audio.use_ai'),
-          disabled: text.trim() === '' && !p.aiAvailable,
-          onSave: () => {
-            p.onText(text);
-            p.onPrompt(null);
-            p.onClose();
-          },
+          disabled: text.trim() === '',
+          onSave: () => saveAi(),
         }}
         onCancel={p.onClose}
         onSave={saveFile}
