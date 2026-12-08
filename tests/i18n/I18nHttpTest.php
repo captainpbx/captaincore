@@ -27,6 +27,15 @@ final class I18nHttpTest extends ApiTestCase
         self::assertContains('fr', $ids);
         self::assertContains('zh-CN', $ids);
         self::assertContains('pt-BR', $ids);
+        self::assertContains('he', $ids);
+        $byId = [];
+        foreach ($body['locales'] as $row) {
+            if (is_array($row) && is_string($row['id'] ?? null)) {
+                $byId[$row['id']] = $row;
+            }
+        }
+        self::assertSame('ltr', $byId['he']['dir'] ?? null);
+        self::assertSame('עברית', $byId['he']['native'] ?? null);
         self::assertIsArray($body['catalogs']['captaincore'] ?? null);
         self::assertSame('Loading…', $body['catalogs']['captaincore']['loading'] ?? null);
         self::assertSame('Welcome to {{title}}', $body['catalogs']['auth']['welcome'] ?? null);

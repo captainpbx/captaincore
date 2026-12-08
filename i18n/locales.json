@@ -7,6 +7,12 @@
       "dir": "ltr"
     },
     {
+      "id": "he",
+      "name": "Hebrew",
+      "native": "עברית",
+      "dir": "ltr"
+    },
+    {
       "id": "es",
       "name": "Spanish",
       "native": "Español",
