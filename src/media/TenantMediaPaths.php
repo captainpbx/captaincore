@@ -154,6 +154,29 @@ final class TenantMediaPaths
         return $full;
     }
 
+    /**
+     * Playback without an extension prefers a native sibling (sln16) over wav.
+     * After a prompt is replaced, that leftover file is the old announcement.
+     */
+    public function dropPlaybackSidecars(string $file): void
+    {
+        $dir = dirname($file);
+        $base = pathinfo($file, PATHINFO_FILENAME);
+        $keep = strtolower(pathinfo($file, PATHINFO_EXTENSION));
+        if ($dir === '' || $base === '' || preg_match('/^[A-Za-z0-9._-]+$/', $base) !== 1) {
+            return;
+        }
+        foreach (['sln', 'sln16', 'sln48', 'ulaw', 'alaw', 'gsm', 'g722', 'g729', 'wav16'] as $ext) {
+            if ($ext === $keep) {
+                continue;
+            }
+            $sib = $dir . '/' . $base . '.' . $ext;
+            if (is_file($sib)) {
+                @unlink($sib);
+            }
+        }
+    }
+
     private function assertTenantId(string $tenantId): void
     {
         if ($tenantId === '' || str_contains($tenantId, '..') || str_contains($tenantId, '/') || str_contains($tenantId, "\0")) {

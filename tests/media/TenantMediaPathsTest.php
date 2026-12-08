@@ -43,10 +43,15 @@ final class TenantMediaPathsTest extends TestCase
             chmod($file, 0640);
             chmod($root . '/tenants', 0750);
             $paths = new TenantMediaPaths();
+            file_put_contents($root . '/tenants/t1/prompts/p1/prompt.sln16', 'old');
             $paths->allowAsteriskPlayback($file);
             self::assertSame(0644, fileperms($file) & 0777);
             self::assertSame(0751, fileperms($root . '/tenants/t1/prompts/p1') & 0777);
             self::assertSame(0751, fileperms($root . '/tenants') & 0777);
+            self::assertFileExists($root . '/tenants/t1/prompts/p1/prompt.sln16');
+            $paths->dropPlaybackSidecars($file);
+            self::assertFileExists($file);
+            self::assertFileDoesNotExist($root . '/tenants/t1/prompts/p1/prompt.sln16');
         } finally {
             if (is_string($prev) && $prev !== '') {
                 putenv('CAPTAIN_DATADIR=' . $prev);
