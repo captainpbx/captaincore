@@ -40,6 +40,6 @@ export default defineConfig({
     environment: 'jsdom',
     globals: false,
     setupFiles: ['./src/test-setup.ts'],
-    include: ['src/**/*.test.ts', 'src/**/*.test.tsx', `${modulesRoot}/auth/frontend/**/*.test.tsx`, `${modulesRoot}/portal/frontend/**/*.test.ts`, `${modulesRoot}/portal/frontend/**/*.test.tsx`, `${modulesRoot}/parking/frontend/**/*.test.tsx`, `${modulesRoot}/queues/frontend/**/*.test.ts`, `${modulesRoot}/queues/frontend/**/*.test.tsx`, `${modulesRoot}/recordings/frontend/**/*.test.ts`],
+    include: ['src/**/*.test.ts', 'src/**/*.test.tsx', `${modulesRoot}/auth/frontend/**/*.test.tsx`, `${modulesRoot}/portal/frontend/**/*.test.ts`, `${modulesRoot}/portal/frontend/**/*.test.tsx`, `${modulesRoot}/parking/frontend/**/*.test.tsx`, `${modulesRoot}/queues/frontend/**/*.test.ts`, `${modulesRoot}/queues/frontend/**/*.test.tsx`, `${modulesRoot}/recordings/frontend/**/*.test.ts`, `${modulesRoot}/captainimport/frontend/**/*.test.tsx`],
   },
 });

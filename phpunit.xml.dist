@@ -44,6 +44,7 @@
         <testsuite name="CaptainSystem"><directory>../captainpbx-modules/captainsystem/tests</directory></testsuite>
         <testsuite name="CaptainShield"><directory>../captainpbx-modules/captainshield/tests</directory></testsuite>
         <testsuite name="Routes"><directory>../captainpbx-modules/trunks/tests</directory></testsuite>
+        <testsuite name="Outbound"><directory>../captainpbx-modules/outbound/tests</directory></testsuite>
         <testsuite name="Ivr"><directory>../captainpbx-modules/ivr/tests</directory></testsuite>
         <testsuite name="BusinessHours"><directory>../captainpbx-modules/businesshours/tests</directory></testsuite>
         <testsuite name="ApiTokens"><directory>../captainpbx-modules/apitokens/tests</directory></testsuite>
@@ -67,6 +68,7 @@
         <testsuite name="CaptainRemind"><directory>../captainpbx-modules/captainremind/tests</directory></testsuite>
         <testsuite name="CaptainCode"><directory>../captainpbx-modules/captaincode/tests</directory></testsuite>
         <testsuite name="CaptainConnect"><directory>../captainpbx-modules/captainconnect/tests</directory></testsuite>
+        <testsuite name="FeatureCodes"><directory>../captainpbx-modules/featurecodes/tests</directory></testsuite>
         <testsuite name="CaptainImport"><directory>../captainpbx-modules/captainimport/tests</directory></testsuite>
     </testsuites>
 </phpunit>
