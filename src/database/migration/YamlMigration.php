@@ -167,8 +167,12 @@ final class YamlMigration implements Migration, OwnsTables
                     }
                     $info = is_array($spec) ? $spec : ['type' => (string) $spec];
                     $type = strtolower((string) ($info['type'] ?? ''));
+                    if ($type === 'string') {
+                        $schema->modifyStringLength($table, $column, (int) ($info['length'] ?? 255), !empty($info['nullable']));
+                        continue;
+                    }
                     if ($type !== 'bigint' && $type !== 'integer') {
-                        throw new MigrationException('alter change supports integer|bigint in ' . $this->document->path);
+                        throw new MigrationException('alter change supports integer|bigint|string in ' . $this->document->path);
                     }
                     $schema->modifyColumnType($table, $column, $type, !empty($info['nullable']));
                 }

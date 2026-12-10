@@ -340,6 +340,22 @@ final class Records
     }
 
     /**
+     * One conditional update. True only when the row was still $from.
+     */
+    public function transition(string $id, string $from, string $to): bool
+    {
+        Ulid::assertValid($id);
+        $statement = $this->connection->execute(
+            'UPDATE ' . $this->qi($this->table->name)
+            . ' SET ' . $this->qi('status') . ' = ?, ' . $this->qi('updated_at') . ' = ?'
+            . ' WHERE ' . $this->idPredicate() . ' AND ' . $this->qi('status') . ' = ?',
+            [$to, $this->now(), ...array_values($this->scopedParams(['id' => $id])), $from],
+        );
+
+        return $statement->rowCount() > 0;
+    }
+
+    /**
      * @param array<string, mixed> $data
      */
     public function update(string $id, array $data): void

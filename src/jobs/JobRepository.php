@@ -38,6 +38,11 @@ final class JobRepository
     {
         $existing = $this->schedules()->where(['type_id' => $type->id, 'scope_key' => $scopeKey]);
         if ($existing !== []) {
+            if ($type->manualOnly && (int) ($existing[0]['enabled'] ?? 0) === 1) {
+                $this->schedules()->update((string) $existing[0]['id'], ['enabled' => 0]);
+                $existing[0]['enabled'] = 0;
+            }
+
             return $existing[0];
         }
         $now = $this->clock->now()->format('Y-m-d H:i:s.u');
@@ -45,7 +50,7 @@ final class JobRepository
             'type_id' => $type->id,
             'scope_key' => $scopeKey,
             'schedule' => $type->defaultSchedule,
-            'enabled' => 1,
+            'enabled' => $type->manualOnly ? 0 : 1,
             'skip_if_running' => $type->skipIfRunning ? 1 : 0,
             'timeout_seconds' => $type->timeoutSeconds,
             'next_run_at' => $now,

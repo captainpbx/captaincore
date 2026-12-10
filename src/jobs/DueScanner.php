@@ -42,6 +42,12 @@ final class DueScanner
         $skipped = 0;
         $failed = 0;
         foreach ($this->jobs->due($nowSql) as $schedule) {
+            $type = $this->types->get((string) ($schedule['type_id'] ?? ''));
+            if ($type !== null && $type->manualOnly) {
+                $this->jobs->schedules()->update((string) $schedule['id'], ['enabled' => 0]);
+                $skipped++;
+                continue;
+            }
             $skip = (int) ($schedule['skip_if_running'] ?? 1) === 1;
             if ($skip && $this->jobs->runningCount((string) $schedule['id']) > 0) {
                 $this->advance($schedule, $now);

@@ -1,0 +1,10 @@
+module: framework
+version: "004"
+name: widen_job_scope_key
+alter:
+  - table: captaincore_job_schedules
+    change:
+      scope_key: { type: string, length: 128 }
+  - table: captaincore_job_runs
+    change:
+      scope_key: { type: string, length: 128 }

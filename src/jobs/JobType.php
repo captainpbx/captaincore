@@ -22,6 +22,7 @@ final class JobType
         public readonly bool $platformOnly = false,
         public readonly bool $skipIfRunning = true,
         public readonly bool $autoSchedule = true,
+        public readonly bool $manualOnly = false,
     ) {
     }
 }

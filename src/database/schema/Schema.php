@@ -185,6 +185,20 @@ final class Schema
         $this->addNumericColumn($table, $column, $this->connection->driver() === 'mysql' ? 'BIGINT' : 'INTEGER', $nullable, $default);
     }
 
+    public function modifyStringLength(string $table, string $column, int $length, bool $nullable = false): void
+    {
+        if ($this->connection->driver() !== 'mysql') {
+            return;
+        }
+        $this->connection->execRaw(sprintf(
+            'ALTER TABLE %s MODIFY COLUMN %s VARCHAR(%d) %s',
+            $this->connection->quoteIdentifier($table),
+            $this->connection->quoteIdentifier($column),
+            max(1, $length),
+            $nullable ? 'NULL' : 'NOT NULL',
+        ));
+    }
+
     public function modifyColumnType(string $table, string $column, string $logicalType, bool $nullable = false): void
     {
         if ($this->connection->driver() !== 'mysql') {

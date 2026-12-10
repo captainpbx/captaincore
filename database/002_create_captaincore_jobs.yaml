@@ -7,7 +7,7 @@ tables:
     kind: SYSTEM
     columns:
       type_id: { type: string, length: 64 }
-      scope_key: { type: string, length: 64 }
+      scope_key: { type: string, length: 128 }
       schedule: { type: string, length: 64 }
       enabled: { type: boolean }
       skip_if_running: { type: boolean }
@@ -24,7 +24,7 @@ tables:
     columns:
       schedule_id: { type: ulid }
       type_id: { type: string, length: 64 }
-      scope_key: { type: string, length: 64 }
+      scope_key: { type: string, length: 128 }
       status: { type: string, length: 16 }
       message: { type: text, nullable: true }
       timeout_seconds: { type: integer }
