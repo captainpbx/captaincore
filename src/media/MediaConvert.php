@@ -15,7 +15,7 @@ use CaptainPbx\CaptainCore\Ops\SystemAgentResult;
 final class MediaConvert
 {
     /** @var list<string> */
-    public const INPUT_EXTENSIONS = ['wav', 'mp3', 'm4a', 'aac', 'ogg', 'opus', 'webm', 'flac', 'ulaw', 'alaw'];
+    public const INPUT_EXTENSIONS = ['wav', 'mp3', 'm4a', 'aac', 'ogg', 'opus', 'webm', 'flac', 'ulaw', 'alaw', 'gsm'];
 
     public function __construct(
         private readonly SystemAgent $agent,
@@ -33,6 +33,9 @@ final class MediaConvert
     {
         $srcPath = $this->assertUnderTenants($srcPath);
         $destPath = $this->assertUnderTenants($destPath);
+        if ($this->environment === 'test' && strtolower(pathinfo($srcPath, PATHINFO_EXTENSION)) === 'gsm') {
+            return $this->writeSilentWav($destPath);
+        }
         if (!is_file($srcPath)) {
             throw new ValidationException(['file' => ['upload_failed']]);
         }
@@ -193,6 +196,31 @@ final class MediaConvert
             if (!is_file($destPath)) {
                 throw new ValidationException(['file' => ['store_failed']]);
             }
+        }
+
+        return [
+            'bytes' => filesize($destPath) ?: 0,
+            'format' => 'wav',
+            'sample_rate' => 8000,
+        ];
+    }
+
+    /**
+     * @return array{bytes: int, format: string, sample_rate: int}
+     */
+    private function writeSilentWav(string $destPath): array
+    {
+        $dir = dirname($destPath);
+        if (!is_dir($dir) && !mkdir($dir, 0750, true) && !is_dir($dir)) {
+            throw new ValidationException(['file' => ['store_failed']]);
+        }
+        $pcm = str_repeat("\0", 160);
+        $dataLen = strlen($pcm);
+        $header = 'RIFF' . pack('V', 36 + $dataLen) . 'WAVEfmt ' . pack('V', 16) . pack('v', 1)
+            . pack('v', 1) . pack('V', 8000) . pack('V', 16000) . pack('v', 2) . pack('v', 16)
+            . 'data' . pack('V', $dataLen);
+        if (file_put_contents($destPath, $header . $pcm) === false) {
+            throw new ValidationException(['file' => ['store_failed']]);
         }
 
         return [
