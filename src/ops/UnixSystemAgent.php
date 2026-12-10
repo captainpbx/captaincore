@@ -82,6 +82,10 @@ final class UnixSystemAgent implements SystemAgent
         return match (true) {
             $verb === 'threat.refresh' => 90.0,
             $verb === 'media.convert' => 90.0,
+            $verb === 'import.ssh.test' => 30.0,
+            $verb === 'import.ssh.login' => 30.0,
+            $verb === 'import.ssh.pull_files' => 3600.0,
+            $verb === 'import.ssh.pull_db' => 3600.0,
             $verb === 'geo.refresh' => 90.0,
             $verb === 'geoip.install' => 600.0,
             $verb === 'module.channel.fetch' => 60.0,

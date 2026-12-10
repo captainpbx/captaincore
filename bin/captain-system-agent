@@ -17,6 +17,7 @@ import json
 import os
 import pwd
 import re
+import shlex
 import shutil
 import socket
 import struct
@@ -104,6 +105,10 @@ VERBS = {
     "certs.acme.renew",
     "certs.nginx.acme_webroot",
     "media.convert",
+    "import.ssh.test",
+    "import.ssh.login",
+    "import.ssh.pull_files",
+    "import.ssh.pull_db",
     "voicemail.greeting.publish",
     "voicemail.greeting.delete",
     "mail.relay",
@@ -2666,6 +2671,506 @@ def handle_logs_download(req: dict, req_id: str) -> dict:
     }
 
 
+IMPORT_SSH_FULL = (
+    "/etc/asterisk/voicemail.conf",
+    "/etc/asterisk/*custom*.conf",
+    "/var/spool/asterisk/voicemail",
+    "/var/spool/asterisk/monitor",
+    "/var/lib/asterisk/sounds",
+    "/var/lib/asterisk/moh",
+)
+IMPORT_SSH_DELTA = (
+    "/var/spool/asterisk/voicemail",
+    "/var/spool/asterisk/monitor",
+)
+IMPORT_SSH_DB = frozenset({"asterisk", "asteriskcdrdb"})
+IMPORT_SSH_NEWER = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
+IMPORT_SSH_HOST = re.compile(
+    r"^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(?:\.(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?))*$"
+)
+IMPORT_SSH_USER = re.compile(r"^[A-Za-z0-9._-]{1,32}$")
+IMPORT_SSH_ULID = re.compile(r"^[0-9A-HJKMNP-TV-Z]{26}$")
+
+
+def import_ssh_error(req_id: str, code: str) -> dict:
+    return {"id": req_id, "ok": False, "error": code}
+
+
+def import_under_pull(raw: str) -> Path:
+    root = (Path(os.environ.get("CAPTAIN_DATADIR", "/var/lib/captainpbx")).resolve() / "import").resolve()
+    path = Path(raw).resolve()
+    rel = path.relative_to(root)
+    parts = rel.parts
+    if len(parts) < 2 or not IMPORT_SSH_ULID.match(parts[0]) or parts[1] != "pull":
+        raise ValueError("path_denied")
+    return path
+
+
+def import_ssh_endpoint(req: dict) -> tuple[str, str, str, str, str]:
+    host = str(req.get("host") or "").strip()
+    port = str(req.get("port") or "22").strip()
+    user = str(req.get("user") or "").strip()
+    auth = str(req.get("auth") or "").strip()
+    secret = str(req.get("secret") or "")
+    host_ok = IMPORT_SSH_HOST.match(host) is not None
+    if not host_ok:
+        try:
+            ipaddress.ip_address(host)
+            host_ok = True
+        except ValueError:
+            host_ok = False
+    if not host_ok or not port.isdigit() or not 1 <= int(port) <= 65535:
+        raise ValueError("path_denied")
+    if not IMPORT_SSH_USER.match(user) or auth not in ("password", "key") or secret.strip() == "":
+        raise ValueError("auth_missing")
+    return host, port, user, auth, secret
+
+
+def import_ssh_paths(req: dict) -> tuple[str, list[str], str]:
+    mode = str(req.get("mode") or "")
+    allowed = IMPORT_SSH_DELTA if mode == "delta" else IMPORT_SSH_FULL if mode == "full" else ()
+    paths = [part.strip() for part in str(req.get("paths") or "").split(",") if part.strip()]
+    if not allowed or not paths or any(path not in allowed for path in paths):
+        raise ValueError("path_denied")
+    newer = str(req.get("newer_than") or "").strip()
+    if mode == "delta" and not IMPORT_SSH_NEWER.match(newer):
+        raise ValueError("path_denied")
+    if mode == "full" and newer != "":
+        raise ValueError("path_denied")
+    return mode, paths, newer
+
+
+IMPORT_SSH_MARGIN = 256 * 1024 * 1024
+IMPORT_SSH_RSYNC = [
+    "-rt",
+    "--no-links",
+    "--no-devices",
+    "--no-specials",
+    "--no-owner",
+    "--no-group",
+    "--chmod=D750,F640",
+    "--stats",
+]
+
+
+def import_ssh_remote(parts: list[str]) -> str:
+    """One shell word per argument, so a timestamp cannot become a redirect."""
+    return " ".join(shlex.quote(part) for part in parts)
+
+
+def import_ssh_dump_remote(database: str, newer: str) -> str:
+    if database not in IMPORT_SSH_DB:
+        raise ValueError("path_denied")
+    if newer != "" and not IMPORT_SSH_NEWER.match(newer):
+        raise ValueError("path_denied")
+    if database == "asterisk" and newer != "":
+        raise ValueError("path_denied")
+    parts = ["mysqldump", "--single-transaction", "--skip-lock-tables", database]
+    if database == "asteriskcdrdb":
+        parts.append("cdr")
+        if newer != "":
+            parts.append("--where=calldate>'" + newer + "'")
+    return import_ssh_remote(parts)
+
+
+def import_ssh_find_remote(path: str, newer: str) -> str:
+    if path not in IMPORT_SSH_FULL and path not in IMPORT_SSH_DELTA:
+        raise ValueError("path_denied")
+    if not IMPORT_SSH_NEWER.match(newer):
+        raise ValueError("path_denied")
+    return import_ssh_remote(["find", path, "-type", "f", "-newermt", newer, "-print"])
+
+
+def import_ssh_write(path: Path, text: str, mode: int) -> None:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    try:
+        os.fchmod(fd, mode)
+        os.write(fd, text.encode())
+    finally:
+        os.close(fd)
+
+
+def import_ssh_work(job_id: str) -> Path:
+    if not IMPORT_SSH_ULID.match(job_id):
+        raise ValueError("path_denied")
+    root = Path(os.environ.get("CAPTAIN_DATADIR", "/var/lib/captainpbx")).resolve() / "import" / job_id / "ssh-test"
+    root.mkdir(parents=True, exist_ok=True)
+    os.chmod(root, 0o700)
+    return root
+
+
+def import_ssh_space(path: Path) -> None:
+    target = path if path.exists() else path.parent
+    if shutil.disk_usage(target).free < IMPORT_SSH_MARGIN:
+        raise ValueError("disk_low")
+
+
+def import_ssh_give(path: Path) -> None:
+    try:
+        owner = pwd.getpwnam("captain")
+    except KeyError as exc:
+        raise ValueError("owner_missing") from exc
+    if path.is_file() and not path.is_symlink():
+        os.chown(path, owner.pw_uid, owner.pw_gid, follow_symlinks=False)
+        return
+    for dirpath, dirnames, filenames in os.walk(path, followlinks=False):
+        os.chown(dirpath, owner.pw_uid, owner.pw_gid, follow_symlinks=False)
+        for name in filenames:
+            current = Path(dirpath) / name
+            if current.is_symlink():
+                continue
+            os.chown(current, owner.pw_uid, owner.pw_gid, follow_symlinks=False)
+
+
+def import_ssh_material(work: Path, auth: str, secret: str, host_key: str) -> tuple[dict[str, str], list[Path]]:
+    """Key and askpass stay out of argv. Files are removed by the caller."""
+    env = os.environ.copy()
+    made: list[Path] = []
+    work.mkdir(parents=True, exist_ok=True)
+    os.chmod(work, 0o700)
+    if auth == "key":
+        key = work / ".ssh-key"
+        import_ssh_write(key, secret if secret.endswith("\n") else secret + "\n", 0o600)
+        made.append(key)
+        env["CAPTAIN_SSH_KEY"] = str(key)
+    else:
+        ask = work / ".ssh-askpass"
+        import_ssh_write(ask, "#!/bin/sh\nprintf '%s\\n' \"$CAPTAIN_SSH_SECRET\"\n", 0o700)
+        made.append(ask)
+        env["CAPTAIN_SSH_SECRET"] = secret
+        env["SSH_ASKPASS"] = str(ask)
+        env["SSH_ASKPASS_REQUIRE"] = "force"
+        env["DISPLAY"] = ":0"
+    if host_key.strip() == "":
+        raise ValueError("host_key_changed")
+    known = work / ".known_hosts"
+    import_ssh_write(known, host_key if host_key.endswith("\n") else host_key + "\n", 0o600)
+    made.append(known)
+    env["CAPTAIN_SSH_KNOWN"] = str(known)
+    return env, made
+
+
+def import_ssh_cleanup(made: list[Path]) -> None:
+    for path in made:
+        try:
+            path.unlink()
+        except OSError:
+            pass
+
+
+def import_ssh_scan_target(req: dict) -> tuple[str, str]:
+    host = str(req.get("host") or "").strip()
+    port = str(req.get("port") or "22").strip()
+    host_ok = IMPORT_SSH_HOST.match(host) is not None
+    if not host_ok:
+        try:
+            ipaddress.ip_address(host)
+            host_ok = True
+        except ValueError:
+            host_ok = False
+    if not host_ok or not port.isdigit() or not 1 <= int(port) <= 65535:
+        raise ValueError("path_denied")
+    return host, port
+
+
+def handle_import_ssh(verb: str, req: dict, req_id: str) -> dict:
+    """Copy an allowlisted set of paths. The secret is never written into the reply."""
+    if verb == "import.ssh.test":
+        try:
+            host, port = import_ssh_scan_target(req)
+        except ValueError as exc:
+            return import_ssh_error(req_id, str(exc))
+        if DRY_RUN:
+            return {
+                "id": req_id,
+                "ok": True,
+                "message": "ssh test",
+                "fingerprint": "SHA256:dry-run",
+                "host_key": host + " ssh-ed25519 AAAA-dry-run",
+            }
+        if not Path("/usr/bin/ssh-keyscan").is_file() or not Path("/usr/bin/ssh-keygen").is_file():
+            return import_ssh_error(req_id, "ssh_missing")
+        try:
+            scan = subprocess.run(
+                ["/usr/bin/ssh-keyscan", "-p", port, "-T", "10", host],
+                capture_output=True,
+                text=True,
+                timeout=20,
+                check=False,
+            )
+            lines = [ln for ln in (scan.stdout or "").splitlines() if ln and not ln.startswith("#")]
+            if not lines:
+                return import_ssh_error(req_id, "failed")
+            host_key = lines[0]
+            finger = subprocess.run(
+                ["/usr/bin/ssh-keygen", "-lf", "-"],
+                input=host_key + "\n",
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+            parts = (finger.stdout or "").split()
+            fingerprint = parts[1] if len(parts) > 1 else ""
+            if not fingerprint.startswith("SHA256:"):
+                return import_ssh_error(req_id, "failed")
+            return {
+                "id": req_id,
+                "ok": True,
+                "message": "ssh test",
+                "fingerprint": fingerprint,
+                "host_key": host_key,
+            }
+        except (OSError, subprocess.TimeoutExpired):
+            return import_ssh_error(req_id, "failed")
+
+    try:
+        host, port, user, auth, secret = import_ssh_endpoint(req)
+    except ValueError as exc:
+        return import_ssh_error(req_id, str(exc))
+
+    if verb == "import.ssh.login":
+        if str(req.get("host_key") or "").strip() == "":
+            return import_ssh_error(req_id, "host_key_changed")
+        if DRY_RUN:
+            return {"id": req_id, "ok": True, "message": "login"}
+        if not Path("/usr/bin/ssh").is_file():
+            return import_ssh_error(req_id, "ssh_missing")
+        made: list[Path] = []
+        try:
+            work = import_ssh_work(str(req.get("job_id") or ""))
+            env, made = import_ssh_material(work, auth, secret, str(req.get("host_key") or ""))
+            login = subprocess.run(
+                import_ssh_base(port, user, host, auth, env) + ["true"],
+                capture_output=True,
+                text=True,
+                timeout=25,
+                check=False,
+                env=env,
+            )
+            if login.returncode != 0:
+                return import_ssh_error(req_id, "failed")
+            return {"id": req_id, "ok": True, "message": "login"}
+        except ValueError as exc:
+            return import_ssh_error(req_id, str(exc))
+        except (OSError, subprocess.TimeoutExpired):
+            return import_ssh_error(req_id, "failed")
+        finally:
+            import_ssh_cleanup(made)
+
+    try:
+        dest = import_under_pull(str(req.get("dest") or ""))
+    except (ValueError, OSError):
+        return import_ssh_error(req_id, "path_denied")
+
+    if verb == "import.ssh.pull_files":
+        try:
+            mode, paths, newer = import_ssh_paths(req)
+            import_ssh_space(dest)
+        except ValueError as exc:
+            return import_ssh_error(req_id, str(exc))
+        dest.mkdir(parents=True, exist_ok=True)
+        if DRY_RUN:
+            (dest / "manifest.txt").write_text(mode + "\n" + newer + "\n" + "\n".join(paths) + "\n")
+            return {"id": req_id, "ok": True, "message": "pulled", "mode": mode, "files": 0, "warning": ""}
+        if not Path("/usr/bin/rsync").is_file() or not Path("/usr/bin/ssh").is_file():
+            return import_ssh_error(req_id, "ssh_missing")
+        if str(req.get("host_key") or "").strip() == "":
+            return import_ssh_error(req_id, "host_key_changed")
+        made: list[Path] = []
+        try:
+            work = import_ssh_work(str(req.get("job_id") or ""))
+            env, made = import_ssh_material(work, auth, secret, str(req.get("host_key") or ""))
+            files, warning = import_ssh_rsync(host, port, user, auth, env, dest, paths, newer)
+            import_ssh_give(dest)
+            return {
+                "id": req_id,
+                "ok": True,
+                "message": "warning" if warning else "pulled",
+                "mode": mode,
+                "files": files,
+                "warning": warning,
+            }
+        except ValueError as exc:
+            return import_ssh_error(req_id, str(exc))
+        except (OSError, subprocess.TimeoutExpired):
+            try:
+                import_ssh_give(dest)
+            except (OSError, ValueError):
+                pass
+            return import_ssh_error(req_id, "failed")
+        finally:
+            import_ssh_cleanup(made)
+
+    if verb == "import.ssh.pull_db":
+        database = str(req.get("database") or "")
+        newer = str(req.get("newer_than") or "").strip()
+        try:
+            remote = import_ssh_dump_remote(database, newer)
+            import_ssh_space(dest.parent if dest.parent.exists() else dest)
+        except ValueError as exc:
+            return import_ssh_error(req_id, str(exc))
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if DRY_RUN:
+            dest.write_text("-- " + remote + "\n")
+            return {"id": req_id, "ok": True, "message": "dumped", "database": database}
+        if not Path("/usr/bin/ssh").is_file():
+            return import_ssh_error(req_id, "ssh_missing")
+        if str(req.get("host_key") or "").strip() == "":
+            return import_ssh_error(req_id, "host_key_changed")
+        made = []
+        try:
+            work = import_ssh_work(str(req.get("job_id") or ""))
+            env, made = import_ssh_material(work, auth, secret, str(req.get("host_key") or ""))
+            fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o640)
+            os.fchmod(fd, 0o640)
+            with os.fdopen(fd, "w", encoding="utf-8") as out:
+                dump = subprocess.run(
+                    import_ssh_base(port, user, host, auth, env) + [remote],
+                    stdout=out,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    timeout=3600,
+                    check=False,
+                    env=env,
+                )
+            if dump.returncode != 0:
+                dest.unlink(missing_ok=True)
+                return import_ssh_error(req_id, "failed")
+            import_ssh_give(dest)
+            return {"id": req_id, "ok": True, "message": "dumped", "database": database}
+        except ValueError as exc:
+            return import_ssh_error(req_id, str(exc))
+        except (OSError, subprocess.TimeoutExpired):
+            return import_ssh_error(req_id, "failed")
+        finally:
+            import_ssh_cleanup(made)
+
+    return import_ssh_error(req_id, "failed")
+
+
+def import_ssh_base(port: str, user: str, host: str, auth: str, env: dict[str, str]) -> list[str]:
+    known = env.get("CAPTAIN_SSH_KNOWN", "")
+    if known == "":
+        raise ValueError("host_key_changed")
+    argv = [
+        "/usr/bin/ssh",
+        "-p",
+        port,
+        "-o",
+        "IdentitiesOnly=yes",
+        "-o",
+        "NumberOfPasswordPrompts=1",
+        "-o",
+        "ConnectTimeout=15",
+        "-o",
+        "StrictHostKeyChecking=yes",
+        "-o",
+        "UserKnownHostsFile=" + known,
+    ]
+    if auth == "key":
+        argv += ["-i", env["CAPTAIN_SSH_KEY"]]
+    else:
+        argv += ["-o", "PreferredAuthentications=password", "-o", "PubkeyAuthentication=no"]
+    argv.append(user + "@" + host)
+    return argv
+
+
+def import_ssh_listed(raw: str, folder: str) -> str:
+    def has_dotdot(path: str) -> bool:
+        return ".." in path.split("/")
+
+    root = os.path.normpath(folder)
+    if not root.startswith("/") or has_dotdot(folder) or has_dotdot(root):
+        raise ValueError("path_denied")
+    prefix = root.rstrip("/") + "/"
+    kept: list[str] = []
+    for line in raw.splitlines():
+        if line.endswith("\r"):
+            line = line[:-1]
+        if line == "" or not line.startswith("/"):
+            continue
+        if has_dotdot(line):
+            continue
+        text = os.path.normpath(line)
+        if not text.startswith("/") or has_dotdot(text):
+            continue
+        if text == root or not text.startswith(prefix):
+            continue
+        kept.append(text)
+    return "\n".join(kept) + ("\n" if kept else "")
+
+
+def import_ssh_transferred(stdout: str) -> int:
+    for line in stdout.splitlines():
+        if "Number of regular files transferred:" not in line and "Number of files transferred:" not in line:
+            continue
+        tail = line.rsplit(":", 1)[-1].strip().replace(",", "")
+        if tail.isdigit():
+            return int(tail)
+    return 0
+
+
+def import_ssh_rsync(
+    host: str,
+    port: str,
+    user: str,
+    auth: str,
+    env: dict[str, str],
+    dest: Path,
+    paths: list[str],
+    newer: str,
+) -> tuple[int, str]:
+    ssh = import_ssh_remote(import_ssh_base(port, user, host, auth, env)[:-1])
+    remote = user + "@" + host
+    files = 0
+    warnings: list[str] = []
+    for path in paths:
+        target = dest / Path(path).name
+        target.mkdir(parents=True, exist_ok=True)
+        listing: Path | None = None
+        if path == "/etc/asterisk/*custom*.conf":
+            argv = [
+                "/usr/bin/rsync", *IMPORT_SSH_RSYNC, "--include=*custom*.conf", "--exclude=*",
+                "-e", ssh, remote + ":/etc/asterisk/", str(target) + "/",
+            ]
+        elif path == "/var/lib/asterisk/sounds":
+            argv = [
+                "/usr/bin/rsync", *IMPORT_SSH_RSYNC, "--include=*/", "--include=custom/***", "--exclude=*",
+                "-e", ssh, remote + ":" + path + "/", str(target) + "/",
+            ]
+        elif newer:
+            listed = subprocess.run(
+                import_ssh_base(port, user, host, auth, env) + [import_ssh_find_remote(path, newer)],
+                capture_output=True,
+                text=True,
+                timeout=120,
+                check=False,
+                env=env,
+            )
+            if listed.returncode != 0:
+                raise OSError("find failed")
+            listing = dest / (".files-" + Path(path).name)
+            import_ssh_write(listing, import_ssh_listed(listed.stdout or "", path), 0o600)
+            argv = [
+                "/usr/bin/rsync", *IMPORT_SSH_RSYNC, "--files-from", str(listing),
+                "-e", ssh, remote + ":/", str(target) + "/",
+            ]
+        else:
+            argv = ["/usr/bin/rsync", *IMPORT_SSH_RSYNC, "-e", ssh, remote + ":" + path + "/", str(target) + "/"]
+        try:
+            copied = subprocess.run(argv, capture_output=True, text=True, timeout=3600, check=False, env=env)
+        finally:
+            if listing is not None:
+                listing.unlink(missing_ok=True)
+        if copied.returncode in (23, 24):
+            warnings.append("rsync_" + str(copied.returncode))
+        elif copied.returncode != 0:
+            raise OSError("rsync failed")
+        files += import_ssh_transferred(copied.stdout or "")
+    return files, ",".join(warnings)
+
+
 def handle_media_convert(req: dict, req_id: str) -> dict:
     """Convert audio under /var/lib/captainpbx/tenants to mono PCM WAV via ffmpeg."""
     src = Path(str(req.get("src") or "").strip())
@@ -3299,6 +3804,9 @@ def handle(req: dict) -> dict:
 
     if verb == "media.convert":
         return handle_media_convert(req, req_id)
+
+    if verb.startswith("import.ssh."):
+        return handle_import_ssh(verb, req, req_id)
 
     if verb == "voicemail.greeting.publish":
         return handle_voicemail_greeting_publish(req, req_id)
