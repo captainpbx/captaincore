@@ -540,13 +540,81 @@ final class Records
     }
 
     /**
+     * One predicate as SQL. ['', 'OR', [pred, pred, ...]] groups predicates with OR.
+     *
+     * @param array{0: string, 1: string, 2: mixed} $pred
+     * @param list<mixed> $params
+     */
+    private function predicateSql(array $pred, array &$params): string
+    {
+        $column = (string) ($pred[0] ?? '');
+        $op = (string) ($pred[1] ?? '');
+        $value = $pred[2] ?? null;
+        if ($column === 'tenant_id') {
+            throw CrossTenantAccessException::query($this->table->name);
+        }
+        if ($op === 'OR') {
+            if ($column !== '' || !is_array($value) || $value === []) {
+                throw new DatabaseException('OR requires a non-empty list of predicates');
+            }
+            $parts = [];
+            foreach ($value as $inner) {
+                if (!is_array($inner) || ($inner[1] ?? '') === 'OR') {
+                    throw new DatabaseException('Invalid OR predicate');
+                }
+                $parts[] = $this->predicateSql($inner, $params);
+            }
+
+            return '(' . implode(' OR ', $parts) . ')';
+        }
+        if (!in_array($op, ['=', '!=', '<', '>', '<=', '>=', 'LIKE', 'NOT LIKE', 'IN', 'NOT IN'], true)) {
+            throw new DatabaseException('Invalid filter operator');
+        }
+        if ($op === 'IN' || $op === 'NOT IN') {
+            if (!is_array($value) || $value === []) {
+                throw new DatabaseException($op . ' requires a non-empty list');
+            }
+            foreach ($value as $item) {
+                $params[] = $item;
+            }
+
+            return $this->qi($this->assertColumn($column)) . ' ' . $op . ' (' . implode(', ', array_fill(0, count($value), '?')) . ')';
+        }
+        $params[] = $value;
+
+        return $this->qi($this->assertColumn($column)) . ' ' . $op . ' ?';
+    }
+
+    /**
+     * Row counts per value of one column, for filter facets.
+     *
+     * @param list<array{0: string, 1: string, 2: mixed}> $predicates
+     * @return array<string, int>
+     */
+    public function countBy(string $column, array $predicates, array $likeColumns = [], string $needle = ''): array
+    {
+        [$where, $params] = $this->filterWhere($predicates, $likeColumns, $needle);
+        $col = $this->qi($this->assertColumn($column));
+        $sql = 'SELECT ' . $col . ' AS v, COUNT(*) AS c FROM ' . $this->qi($this->table->name);
+        if ($where !== '') {
+            $sql .= ' WHERE ' . $where;
+        }
+        $sql .= ' GROUP BY ' . $col;
+        $out = [];
+        foreach ($this->connection->select($sql, $params) as $row) {
+            $out[(string) $row['v']] = (int) $row['c'];
+        }
+
+        return $out;
+    }
+
+    /**
      * @param list<array{0: string, 1: string, 2: mixed}> $predicates
      * @param list<string> $likeColumns
      * @return array{0: string, 1: list<mixed>}
      */
     private function filterWhere(array $predicates, array $likeColumns = [], string $needle = ''): array
     {
-        $allowed = ['=', '!=', '<', '>', '<=', '>=', 'LIKE', 'IN'];
         $clauses = [];
         $params = [];
         if ($this->isTenantTable()) {
@@ -554,28 +622,7 @@ final class Records
             $params[] = $this->requireTenantId();
         }
         foreach ($predicates as $pred) {
-            $column = $pred[0] ?? '';
-            $op = $pred[1] ?? '';
-            $value = $pred[2] ?? null;
-            if ($column === 'tenant_id') {
-                throw CrossTenantAccessException::query($this->table->name);
-            }
-            if (!in_array($op, $allowed, true)) {
-                throw new DatabaseException('Invalid filter operator');
-            }
-            if ($op === 'IN') {
-                if (!is_array($value) || $value === []) {
-                    throw new DatabaseException('IN requires a non-empty list');
-                }
-                $placeholders = implode(', ', array_fill(0, count($value), '?'));
-                $clauses[] = $this->qi($this->assertColumn((string) $column)) . ' IN (' . $placeholders . ')';
-                foreach ($value as $item) {
-                    $params[] = $item;
-                }
-                continue;
-            }
-            $clauses[] = $this->qi($this->assertColumn((string) $column)) . ' ' . $op . ' ?';
-            $params[] = $value;
+            $clauses[] = $this->predicateSql($pred, $params);
         }
         $needle = str_replace(['%', '_'], '', trim($needle));
         if ($needle !== '' && $likeColumns !== []) {
