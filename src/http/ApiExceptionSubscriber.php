@@ -150,9 +150,11 @@ final class ApiExceptionSubscriber implements EventSubscriberInterface
                 }
                 $translated[$name] = $out;
             }
+            // fields carries readable text; codes keeps the raw values so screens can still branch on them.
             $event->setResponse(new JsonResponse([
                 'error' => 'validation',
                 'fields' => $translated,
+                'codes' => $fields,
                 'message' => $this->validationMessage($first),
             ], 422));
 

@@ -187,6 +187,22 @@ export async function fetchCsrf(surface?: SessionSurface): Promise<string> {
   return typeof body.token === 'string' ? body.token : '';
 }
 
+/**
+ * Raw validation codes for one field of a failed API body, such as ['unique'].
+ * The fields entry holds readable text, so match on these instead.
+ */
+export function errorCodes(body: Record<string, unknown>, field: string): string[] {
+  for (const source of [body.codes, body.fields]) {
+    if (source && typeof source === 'object' && !Array.isArray(source)) {
+      const raw = (source as Record<string, unknown>)[field];
+      if (Array.isArray(raw)) {
+        return raw.map(String);
+      }
+    }
+  }
+  return [];
+}
+
 /** Human text from a failed API JSON body (never the bare code "validation"). */
 export function formatApiError(body: Record<string, unknown>, fallback = 'Request failed'): string {
   const message = typeof body.message === 'string' ? body.message.trim() : '';
