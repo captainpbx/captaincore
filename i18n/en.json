@@ -117,5 +117,9 @@
   "prompt_picker.name_required": "Name is required",
   "prompt_picker.need_audio": "Add audio via Upload or Record before saving",
   "prompt_picker.tts_failed": "Speech could not be made. Try again or record it.",
-  "prompt_picker.tts_unavailable": "Type to speech needs a speech voice."
+  "prompt_picker.tts_unavailable": "Type to speech needs a speech voice.",
+  "validation.unavailable": "This is not available. Choose another one.",
+  "validation.confirm": "Confirm this first, then try again.",
+  "validation.too_many": "Too many items at once. Choose fewer and try again.",
+  "validation.denied": "This file or folder is not allowed."
 }
