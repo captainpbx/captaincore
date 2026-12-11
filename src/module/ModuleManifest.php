@@ -25,6 +25,8 @@ final readonly class ModuleManifest
         public array $menu,
         public string $path,
         public array $menuCategories = [],
+        /** False keeps the module out of a fresh system; an admin installs it from Module Manager. */
+        public bool $preinstall = true,
     ) {
     }
 }

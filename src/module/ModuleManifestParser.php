@@ -107,6 +107,7 @@ final class ModuleManifestParser
             $menu,
             dirname($moduleJsonPath),
             $categories,
+            !array_key_exists('preinstall', $data) || (bool) $data['preinstall'],
         );
     }
 }

@@ -17,7 +17,7 @@ final class ModuleManagerTest extends ApiTestCase
         $csrf = (string) $login['csrf'];
 
         $list = $this->api('GET', '/api/v1/system/modules');
-        self::assertCount(48, $list['modules']);
+        self::assertCount(49, $list['modules']);
         $byId = [];
         foreach ($list['modules'] as $row) {
             $byId[$row['id']] = $row;
@@ -36,6 +36,9 @@ final class ModuleManagerTest extends ApiTestCase
         self::assertTrue($byId['endpointwatch']['always_on']);
         self::assertTrue($byId['onboarding']['always_on']);
         self::assertFalse($byId['cdr']['always_on']);
+        // preinstall: false keeps it off a fresh system until an admin installs it.
+        self::assertSame('available', $byId['captainimport']['status']);
+        self::assertTrue($byId['captainimport']['can_install']);
 
         $deny = $this->api('POST', '/api/v1/system/modules/core/disable', [], [], $csrf);
         self::assertSame('conflict', $deny['error'] ?? null);

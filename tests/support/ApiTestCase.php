@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CaptainPbx\Tests\Support;
 
 use CaptainPbx\CaptainCore\Database\Migration\MigrationRunner;
+use CaptainPbx\CaptainCore\Module\ModuleManager;
 use CaptainPbx\Modules\Auth\Service\AuthService;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
@@ -19,6 +20,15 @@ abstract class ApiTestCase extends WebTestCase
         $this->client = static::createClient();
         $this->client->disableReboot();
         static::getContainer()->get(MigrationRunner::class)->migrate();
+    }
+
+    /** Install a module that a fresh system leaves out (preinstall: false), once per database. */
+    protected function installModule(string $id): void
+    {
+        $modules = static::getContainer()->get(ModuleManager::class);
+        if (!$modules->isEnabled($id)) {
+            $modules->install($id);
+        }
     }
 
     /**

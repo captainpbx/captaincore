@@ -26,7 +26,8 @@ final class MigrationRunner
 
     /**
      * Discover module + framework migrations and apply pending ones.
-     * Fresh databases bootstrap every implemented module as installed, then apply that module's Database/ files.
+     * Fresh databases bootstrap every implemented module as installed (except preinstall: false), then apply
+     * that module's Database/ files.
      * Later modules stay uninstalled until Module Manager install.
      */
     public function migrate(): int
@@ -134,7 +135,11 @@ final class MigrationRunner
         $now = $this->clock->now()->format('Y-m-d H:i:s.u');
         $table = $this->connection->quoteIdentifier(self::MODULES_TABLE);
         foreach ($this->locator->implementedIds() as $id) {
-            $version = $this->locator->catalog()->get($id)->version;
+            $manifest = $this->locator->catalog()->get($id);
+            if (!$manifest->preinstall) {
+                continue;
+            }
+            $version = $manifest->version;
             $this->connection->execute(
                 'INSERT INTO ' . $table . ' (id, module_id, status, package_version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
                 [Ulid::generate(), $id, 'installed', $version, $now, $now],
