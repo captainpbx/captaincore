@@ -54,6 +54,7 @@ return static function (ContainerConfigurator $container): void {
     $services->instanceof(BulkSheetProvider::class)->tag('captain.bulk_sheet_provider');
     $services->instanceof(ImportTarget::class)->tag('captain.import_target');
     $services->instanceof(ImportMediaTarget::class)->tag('captain.import_media_target');
+    $services->instanceof(\CaptainPbx\CaptainCore\Importing\ImportBulkTarget::class)->tag('captain.import_bulk_target');
     $services->instanceof(\CaptainPbx\CaptainCore\Module\ModuleInstallListener::class)->tag('captain.module_install_listener');
 
     foreach (captain_php_classes_in($root . '/src', [

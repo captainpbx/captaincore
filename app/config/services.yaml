@@ -68,6 +68,8 @@ services:
             tags: ['captain.import_target']
         CaptainPbx\CaptainCore\Importing\ImportMediaTarget:
             tags: ['captain.import_media_target']
+        CaptainPbx\CaptainCore\Importing\ImportBulkTarget:
+            tags: ['captain.import_bulk_target']
 
     # Framework + module PHP trees are scanned by services_modules.php
     # (lowercase directories; class names stay PascalCase).
@@ -310,6 +312,9 @@ services:
     CaptainPbx\CaptainCore\Tenancy\TenantLookup:
         alias: CaptainPbx\Modules\Tenants\Repository\TenantRepository
 
+    CaptainPbx\CaptainCore\Tenancy\TenantProvisioner:
+        alias: CaptainPbx\Modules\Tenants\Service\TenantService
+
     CaptainPbx\CaptainCore\Tenancy\TenantMembershipChecker:
         alias: CaptainPbx\Modules\Users\Rbac\MembershipDirectory
 
@@ -432,6 +437,10 @@ services:
     CaptainPbx\CaptainCore\Importing\ImportMediaTargetRegistry:
         arguments:
             $targets: !tagged_iterator captain.import_media_target
+
+    CaptainPbx\CaptainCore\Importing\ImportBulkTargetRegistry:
+        arguments:
+            $targets: !tagged_iterator captain.import_bulk_target
 
     CaptainPbx\CaptainCore\Ops\UnixSystemAgent:
         arguments:
