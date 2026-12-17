@@ -15,12 +15,15 @@ export type ChartSeries = {
 const count = (n: number): string => n.toLocaleString();
 
 /** "2026-12-16" is a day and "2026-12-16 14:00" is an hour of that day. */
-function bucketLabel(bucket: string): string {
+function bucketLabel(bucket: string, withDay = false): string {
   if (/^\d{4}-\d{2}-\d{2}$/.test(bucket)) {
     return new Date(`${bucket}T12:00:00Z`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
   }
   const hour = bucket.match(/[ T](\d{2}:\d{2})/);
-  return hour ? (hour[1] ?? bucket) : bucket;
+  if (!hour) {
+    return bucket;
+  }
+  return withDay ? `${bucketLabel(bucket.slice(0, 10))}, ${hour[1]}` : (hour[1] ?? bucket);
 }
 
 function topOf(max: number): number {
@@ -46,16 +49,20 @@ export function Chart({
   label,
   days,
   series,
+  also = [],
   format = count,
 }: {
   label: string;
   days: string[];
   series: ChartSeries[];
+  /** Numbers that show when pointing at a column but are not drawn. */
+  also?: ChartSeries[];
   format?: (n: number) => string;
 }) {
   const plot = useRef<HTMLDivElement>(null);
   const [on, setOn] = useState<number | null>(null);
   const sum = (day: string): number => series.reduce((n, item) => n + (item.values[day] ?? 0), 0);
+  const long = days[0]?.slice(0, 10) !== days[days.length - 1]?.slice(0, 10);
   const top = topOf(Math.max(0, ...days.map(sum)));
   const marks = [0, Math.floor((days.length - 1) / 2), days.length - 1].filter((n, i, all) => n >= 0 && all.indexOf(n) === i);
   const clamp = (n: number): number => Math.min(days.length - 1, Math.max(0, n));
@@ -108,8 +115,8 @@ export function Chart({
         ))}
         {day !== undefined ? (
           <div className={`ax-plot__tip${at > 60 ? ' is-left' : ''}`} style={{ insetInlineStart: `${at}%` }} role="status">
-            <strong>{bucketLabel(day)}</strong>
-            {series.map((entry) => (
+            <strong>{bucketLabel(day, long)}</strong>
+            {[...series, ...also].map((entry) => (
               <span key={entry.key}>
                 <span className={`ax-dot ax-tone--${entry.tone}`} aria-hidden="true" />
                 <b>{typeof entry.values[day] === 'number' ? format(entry.values[day]) : '—'}</b> {entry.label}
@@ -120,7 +127,7 @@ export function Chart({
       </div>
       <div className="ax-plot__days" aria-hidden="true">
         {marks.map((i) => (
-          <span key={i}>{bucketLabel(days[i] ?? '')}</span>
+          <span key={i}>{bucketLabel(days[i] ?? '', long)}</span>
         ))}
       </div>
     </div>
