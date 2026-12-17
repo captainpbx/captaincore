@@ -51,6 +51,7 @@ return static function (ContainerConfigurator $container): void {
     $services->instanceof(DataPackContributor::class)->tag('captain.datapack_contributor');
     $services->instanceof(\CaptainPbx\CaptainCore\Telephony\CallNoteProvider::class)->tag('captain.call_note_provider');
     $services->instanceof(\CaptainPbx\CaptainCore\Telephony\CallLineQuality::class)->tag('captain.call_line_quality');
+    $services->instanceof(\CaptainPbx\CaptainCore\Telephony\CallConnections::class)->tag('captain.call_connections');
     $services->instanceof(BulkSheetProvider::class)->tag('captain.bulk_sheet_provider');
     $services->instanceof(ImportTarget::class)->tag('captain.import_target');
     $services->instanceof(ImportMediaTarget::class)->tag('captain.import_media_target');
