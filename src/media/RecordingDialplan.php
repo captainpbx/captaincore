@@ -109,6 +109,17 @@ final class RecordingDialplan
         return '';
     }
 
+    /** @return list<string> what callers hear before a recording starts; empty when the organization chose nothing */
+    public function noticeApps(string $tenantId): array
+    {
+        $snap = $this->policy->snapshot($tenantId);
+        if ($snap->notice === 'prompt' && $snap->promptPlaybackPath !== null && $snap->promptPlaybackPath !== '') {
+            return ['Playback(' . $this->safePath($snap->promptPlaybackPath) . ')'];
+        }
+
+        return $snap->notice === 'tone' ? ['Playback(beep)'] : [];
+    }
+
     /** @return list<string> Dialplan apps (no "same => n,") */
     public function startApps(string $tenantId): array
     {
@@ -116,13 +127,7 @@ final class RecordingDialplan
             return [];
         }
         $this->ensureDirs($tenantId);
-        $snap = $this->policy->snapshot($tenantId);
-        $apps = [];
-        if ($snap->notice === 'prompt' && $snap->promptPlaybackPath !== null && $snap->promptPlaybackPath !== '') {
-            $apps[] = 'Playback(' . $this->safePath($snap->promptPlaybackPath) . ')';
-        } elseif ($snap->notice === 'tone') {
-            $apps[] = 'Playback(beep)';
-        }
+        $apps = $this->noticeApps($tenantId);
         $apps[] = 'Set(AUDIOHOOK_INHERIT(MixMonitor)=yes)';
         // pauserec is applicationmap (*3). automixmon (*1) is featuremap - needs Dial W/w, not DYNAMIC_FEATURES.
         $apps[] = 'Set(__DYNAMIC_FEATURES=pauserec)';
