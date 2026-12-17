@@ -140,7 +140,7 @@ export function AppLayout({
         {nav}
         {navOpen ? <button type="button" className="ax-nav-scrim ax-view-ok" aria-label="Close menu" onClick={onDismissNav} /> : null}
         <main className="ax-main app-main">
-          {children}
+          <div className="ax-main-fill">{children}</div>
           {footer}
           <div id={OVERLAY_HOST_ID} className="ax-overlay-host" />
         </main>

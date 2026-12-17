@@ -70,7 +70,7 @@ import { AppFooter } from '@captaincore/Footer';
 import { HeaderClock } from '@captaincore/HeaderClock';
 import { HeaderSyncApply } from '@captaincore/HeaderSyncApply';
 import { NotificationBell } from '@captaincore/NotificationBell';
-import { IconNavCollapse, iconForCategory, iconForPath } from '@captaincore/icons';
+import { IconPanel, iconForCategory, iconForPath } from '@captaincore/icons';
 import { UserProfile } from '@captaincore/UserProfile';
 import { applyBrand, applyPreferenceBag } from '@captaincore/theme';
 import { api, axFetch, resetSessionLostGuard, SESSION_LOST_EVENT, sessionSurface, type NavCategory, type NavItem, type Tenant } from '@captaincore/api';
@@ -817,7 +817,7 @@ function AppFrame({ onSessionKey }: { onSessionKey: (key: string) => void }) {
         <>
           <button
             type="button"
-            className="ax-icon-btn ax-view-ok"
+            className="ax-nav-toggle ax-icon-btn ax-view-ok"
             aria-expanded={!collapsed}
             aria-label={collapsed ? t('nav.expand') : t('nav.collapse')}
             onClick={() => {
@@ -828,7 +828,7 @@ function AppFrame({ onSessionKey }: { onSessionKey: (key: string) => void }) {
               persistCollapsed(!collapsed);
             }}
           >
-            <IconNavCollapse collapsed={collapsed || railFit} />
+            <IconPanel />
           </button>
           {showTenantSwitcher ? (
             <label className={`tenant-switcher${switching ? ' is-busy' : ''}`}>

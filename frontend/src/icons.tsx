@@ -572,6 +572,15 @@ export function IconMoh(props: IconProps) {
   );
 }
 
+export function IconPanel(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" role="presentation" {...props}>
+      <rect x="3.5" y="4.5" width="17" height="15" rx="1.5" stroke="currentColor" strokeWidth="1.6" />
+      <path d="M9 4.5v15" stroke="currentColor" strokeWidth="1.6" />
+    </svg>
+  );
+}
+
 export function IconNavCollapse({ collapsed, ...props }: IconProps & { collapsed?: boolean }) {
   return (
     <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" role="presentation" {...props}>
