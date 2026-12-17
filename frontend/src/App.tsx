@@ -70,7 +70,7 @@ import { AppFooter } from '@captaincore/Footer';
 import { HeaderClock } from '@captaincore/HeaderClock';
 import { HeaderSyncApply } from '@captaincore/HeaderSyncApply';
 import { NotificationBell } from '@captaincore/NotificationBell';
-import { IconNavCollapse, iconForPath } from '@captaincore/icons';
+import { IconNavCollapse, iconForCategory, iconForPath } from '@captaincore/icons';
 import { UserProfile } from '@captaincore/UserProfile';
 import { applyBrand, applyPreferenceBag } from '@captaincore/theme';
 import { api, axFetch, resetSessionLostGuard, SESSION_LOST_EVENT, sessionSurface, type NavCategory, type NavItem, type Tenant } from '@captaincore/api';
@@ -785,6 +785,7 @@ function AppFrame({ onSessionKey }: { onSessionKey: (key: string) => void }) {
   const navGroups: SideNavGroup[] = groups.map((cat) => ({
     id: cat.id,
     label: cat.id === 'home' ? undefined : cat.label,
+    icon: cat.id === 'home' ? undefined : iconForCategory(cat.id)({}),
     open: cat.id === 'home' || openCats.includes(cat.id),
     onToggle: cat.id === 'home' ? undefined : () => toggleCategory(cat.id),
     items: cat.items.map((item) => {
@@ -811,7 +812,7 @@ function AppFrame({ onSessionKey }: { onSessionKey: (key: string) => void }) {
       collapsed={collapsed || railFit}
       navOpen={navOpen}
       onDismissNav={() => setNavOpen(false)}
-      brand={<BrandMark variant="full" href="/systemwatch" />}
+      brand={<BrandMark variant="full" href="/systemwatch" onNavigate={(path) => goTo(path)} />}
       headerStart={(
         <>
           <button

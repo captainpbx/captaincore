@@ -32,8 +32,6 @@ export type TextSize = 'small' | 'standard' | 'large' | 'extra';
 
 export const TEXT_SIZE_STORAGE_KEY = 'captain-text-size';
 
-const TEXT_SIZES: TextSize[] = ['small', 'standard', 'large', 'extra'];
-
 export function isTextSize(value: string | null | undefined): value is TextSize {
   return value === 'small' || value === 'standard' || value === 'large' || value === 'extra';
 }

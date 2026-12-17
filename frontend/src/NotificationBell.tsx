@@ -55,12 +55,15 @@ export function NotificationBell({ onGo }: { onGo?: (path: string) => void }) {
     <div className={`notify-bell${open ? ' is-open' : ''}`}>
       <button
         type="button"
-        className="notify-bell-trigger"
-        aria-label="Notifications"
+        className="notify-bell-trigger ax-icon-btn ax-view-ok"
+        aria-label={unread > 0 ? `Notifications, ${unread} unread` : 'Notifications'}
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
       >
-        Alerts
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M6 9.5a6 6 0 1 1 12 0c0 4 1.5 5.5 1.5 5.5H4.5S6 13.5 6 9.5z" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
+          <path d="M10 18.5a2 2 0 0 0 4 0" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+        </svg>
         {unread > 0 ? <span className="notify-badge">{unread > 99 ? '99+' : unread}</span> : null}
       </button>
       {open ? (

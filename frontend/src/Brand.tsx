@@ -120,9 +120,10 @@ type BrandMarkProps = {
   variant?: 'compact' | 'full';
   showTagline?: boolean;
   href?: string;
+  onNavigate?: (href: string) => void;
 };
 
-export function BrandMark({ variant = 'compact', showTagline = false, href }: BrandMarkProps) {
+export function BrandMark({ variant = 'compact', showTagline = false, href, onNavigate }: BrandMarkProps) {
   const [name, setName] = useState(readBrandName);
   const [product, setProduct] = useState(readBrandProduct);
   const [tagline, setTagline] = useState(readBrandTagline);
@@ -180,7 +181,17 @@ export function BrandMark({ variant = 'compact', showTagline = false, href }: Br
     return body;
   }
   return (
-    <a className="brand-home" href={href}>
+    <a
+      className="brand-home"
+      href={href}
+      onClick={(event) => {
+        if (!onNavigate || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
+          return;
+        }
+        event.preventDefault();
+        onNavigate(href);
+      }}
+    >
       {body}
     </a>
   );

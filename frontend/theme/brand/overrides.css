@@ -19,5 +19,6 @@
      --captain-brand-navy: #0b1f1c;
      --captain-brand-mist: #f4f7f6;
      --captain-font-sans: "Inter", system-ui, sans-serif;
+     --captain-brand-login-bg: url("/brand/login-bg.jpg");
    }
 */

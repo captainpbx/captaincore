@@ -162,7 +162,7 @@ describe('Admin shell', () => {
     try {
       render(<App />);
       expect(await screen.findByTestId('session')).toHaveTextContent('admin');
-      expect(screen.getByRole('button', { name: 'Collapse menu' })).toHaveClass('side-nav-collapse');
+      expect(screen.getByRole('button', { name: 'Collapse menu' })).toHaveClass('ax-icon-btn');
       expect(screen.getByText('Platform admin')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'User profile' })).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Log out' })).not.toBeInTheDocument();
@@ -173,14 +173,13 @@ describe('Admin shell', () => {
       expect(screen.getByRole('radio', { name: 'Dark' })).toBeInTheDocument();
       expect(screen.getByRole('radio', { name: 'System' })).toBeInTheDocument();
       expect(screen.getByLabelText('Language')).toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: 'Alerts' })).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: 'Notifications' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Notifications' })).toBeInTheDocument();
       expect(await screen.findByRole('heading', { level: 1, name: /Captain Watch/i })).toBeInTheDocument();
       expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).not.toBeInTheDocument();
-      expect(document.querySelector('.top-header-brand .brand')).not.toBeNull();
+      expect(document.querySelector('.ax-header-brand .brand')).not.toBeNull();
       expect(screen.queryByText('Home')).not.toBeInTheDocument();
       const tenant = screen.getByLabelText('Organization');
-      expect(tenant.closest('.session-slot')).not.toBeNull();
+      expect(tenant.closest('.ax-header')).not.toBeNull();
       expect(tenant).toHaveDisplayValue('SYSTEM — platform');
       expect(screen.getByLabelText(/System time/i)).toBeInTheDocument();
       await waitFor(() => {

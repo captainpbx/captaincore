@@ -34,6 +34,7 @@ export type SideNavItem = {
 export type SideNavGroup = {
   id: string;
   label?: string;
+  icon?: ReactNode;
   items: SideNavItem[];
   open?: boolean;
   onToggle?: () => void;
@@ -54,8 +55,10 @@ export function SideNav({ label, groups, collapsed = false }: NavProps) {
           <section key={group.id} className={`ax-nav-group${open ? ' is-open' : ''}`}>
             {group.label ? (
               group.onToggle ? (
-                <button type="button" className="ax-nav-group-btn ax-view-ok" aria-expanded={open} onClick={group.onToggle}>
-                  <span>{group.label}</span>
+                <button type="button" className="ax-nav-group-btn ax-view-ok" aria-expanded={open} title={group.label} onClick={group.onToggle}>
+                  {group.icon ? <span className="ax-nav-icon">{group.icon}</span> : null}
+                  <span className="ax-nav-label">{group.label}</span>
+                  <span className="ax-nav-chevron" aria-hidden="true" />
                 </button>
               ) : (
                 <p className="ax-nav-group-label">{group.label}</p>

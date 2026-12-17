@@ -1,35 +1,25 @@
-import { useId, type ReactNode, type SVGProps } from 'react';
+import { type ReactNode, type SVGProps } from 'react';
 
 type IconProps = SVGProps<SVGSVGElement> & { title?: string };
+
+const iconStroke = {
+  stroke: 'currentColor',
+  strokeWidth: 1.6,
+  strokeLinecap: 'round' as const,
+  strokeLinejoin: 'round' as const,
+};
 
 function Icon({
   title,
   children,
   ...props
-}: Omit<IconProps, 'children'> & { children: (stroke: ReturnType<typeof strokeFor>) => ReactNode }) {
-  const gid = useId().replace(/:/g, '');
-  const stroke = strokeFor(gid);
+}: Omit<IconProps, 'children'> & { children: (stroke: typeof iconStroke) => ReactNode }) {
   return (
     <svg viewBox="0 0 24 24" fill="none" aria-hidden={title ? undefined : true} role={title ? 'img' : 'presentation'} {...props}>
       {title ? <title>{title}</title> : null}
-      <defs>
-        <linearGradient id={gid} x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse">
-          <stop stopColor="var(--captain-brand-primary)" />
-          <stop offset="1" stopColor="var(--captain-brand-purple)" />
-        </linearGradient>
-      </defs>
-      {children(stroke)}
+      {children(iconStroke)}
     </svg>
   );
-}
-
-function strokeFor(id: string) {
-  return {
-    stroke: `url(#${id})`,
-    strokeWidth: 1.6,
-    strokeLinecap: 'round' as const,
-    strokeLinejoin: 'round' as const,
-  };
 }
 
 export function IconDashboard(props: IconProps) {

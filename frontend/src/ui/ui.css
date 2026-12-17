@@ -2253,9 +2253,31 @@ button.ax-tab[aria-selected='true'],
   text-align: center;
 }
 
+.ax-nav-group-btn {
+  display: flex;
+  align-items: center;
+  gap: var(--captain-space-2);
+  height: 2rem;
+  color: var(--captain-color-muted);
+}
+
+.ax-nav-chevron {
+  margin-left: auto;
+  width: 0.4rem;
+  height: 0.4rem;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  flex: none;
+}
+
+.ax-nav-group.is-open .ax-nav-chevron {
+  transform: rotate(45deg);
+}
+
 .ax-app.is-collapsed .ax-nav-label,
 .ax-app.is-collapsed .ax-nav-group-label,
-.ax-app.is-collapsed .ax-nav-group-btn span,
+.ax-app.is-collapsed .ax-nav-chevron,
 .ax-app.is-collapsed .ax-nav-badge {
   display: none;
 }
