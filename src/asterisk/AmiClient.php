@@ -131,6 +131,13 @@ interface AmiClient
     public function moveVoicemail(string $mailbox, string $context, string $fromFolder, string $messageId, string $toFolder): void;
 
     /**
+     * Remove one voicemail from the phone's mailbox and update the message light. $messageId is the
+     * msg_id Asterisk wrote, never a file name: Asterisk gives a freed file name to the next message.
+     * Best-effort: missing AMI must not fail the delete.
+     */
+    public function removeVoicemail(string $mailbox, string $context, string $folder, string $messageId): void;
+
+    /**
      * Reload generated parking, queues, voicemail, features, and dialplan after
      * Sync & Apply. Reload PJSIP only when $reloadPjsip is true.
      * $reloadPjsipModule uses `module reload res_pjsip.so` (needed when UDP/TCP/TLS

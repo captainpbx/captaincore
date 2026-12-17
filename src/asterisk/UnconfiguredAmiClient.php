@@ -46,6 +46,10 @@ final class UnconfiguredAmiClient implements AmiClient
     {
     }
 
+    public function removeVoicemail(string $mailbox, string $context, string $folder, string $messageId): void
+    {
+    }
+
     public function reloadGeneratedConfig(bool $reloadPjsip = true, bool $reloadPjsipModule = false): void
     {
     }

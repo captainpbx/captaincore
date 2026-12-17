@@ -543,18 +543,36 @@ final class SocketAmiClient implements AmiClient
         $from = trim($fromFolder);
         $id = trim($messageId);
         $to = trim($toFolder);
-        $folders = ['INBOX' => true, 'Old' => true, 'Work' => true, 'Family' => true, 'Friends' => true, 'Urgent' => true];
-        if ($box === '' || $ctx === '' || $id === ''
-            || !isset($folders[$from]) || !isset($folders[$to])
-            || preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]*$/', $box) !== 1
-            || preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]*$/', $ctx) !== 1
-            || preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]*$/', $id) !== 1) {
+        if (!self::voicemailArgs([$box, $ctx, $id], [$from, $to])) {
             return;
         }
         $this->runCliCommand(
             'voicemail move ' . $box . ' ' . $ctx . ' ' . $from . ' ' . $id . ' ' . $to,
             5.0,
         );
+    }
+
+    public function removeVoicemail(string $mailbox, string $context, string $folder, string $messageId): void
+    {
+        $args = array_map(trim(...), [$mailbox, $context, $folder, $messageId]);
+        if (self::voicemailArgs([$args[0], $args[1], $args[3]], [$args[2]])) {
+            $this->runCliCommand('voicemail remove ' . implode(' ', $args), 5.0);
+        }
+    }
+
+    /**
+     * @param list<string> $tokens
+     * @param list<string> $folders
+     */
+    private static function voicemailArgs(array $tokens, array $folders): bool
+    {
+        foreach ($tokens as $token) {
+            if (preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]*$/D', $token) !== 1) {
+                return false;
+            }
+        }
+
+        return array_diff($folders, ['INBOX', 'Old', 'Work', 'Family', 'Friends', 'Urgent']) === [];
     }
 
     public function reloadGeneratedConfig(bool $reloadPjsip = true, bool $reloadPjsipModule = false): void

@@ -115,6 +115,14 @@ final class FakeAmiClient implements AmiClient
         ];
     }
 
+    /** @var list<array{mailbox: string, context: string, folder: string, message_id: string}> */
+    public array $voicemailRemovals = [];
+
+    public function removeVoicemail(string $mailbox, string $context, string $folder, string $messageId): void
+    {
+        $this->voicemailRemovals[] = ['mailbox' => $mailbox, 'context' => $context, 'folder' => $folder, 'message_id' => $messageId];
+    }
+
     public function reloadGeneratedConfig(bool $reloadPjsip = true, bool $reloadPjsipModule = false): void
     {
         ++$this->reloadCalls;
