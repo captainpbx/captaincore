@@ -10,6 +10,7 @@ export { FilterBar, FilterSelect, SearchBox, type FilterChip } from './FilterBar
 export { DataTable, type DataColumn, type SortState } from './DataTable';
 export { Drawer } from './Drawer';
 export { FormSection, RecordForm } from './FormSection';
+export { SecretInput } from './SecretInput';
 export { SaveBar } from './SaveBar';
 export { AppHeader, AppLayout, SideNav, overlayHost, OVERLAY_HOST_ID, type SideNavGroup, type SideNavItem } from './shell';
 export { Button, type ButtonVariant } from './Button';

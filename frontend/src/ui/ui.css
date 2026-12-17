@@ -454,6 +454,49 @@ button.ax-th__sort.is-active {
   gap: var(--captain-space-1);
 }
 
+/* Row buttons stay quiet so the data leads. */
+.ax-row-actions > button.ax-btn,
+.ax-table td.is-end > button.ax-btn,
+.app-main .ax-table td.is-end > button.ax-btn,
+.app-main .ax-row-actions > button.ax-btn {
+  min-height: 1.75rem;
+  padding: 0.15rem 0.5rem;
+  border-color: transparent;
+  background: none;
+  color: var(--captain-color-accent);
+  font-weight: 500;
+}
+
+.ax-row-actions > button.ax-btn-danger,
+.ax-table td.is-end > button.ax-btn-danger,
+.app-main .ax-table td.is-end > button.ax-btn-danger,
+.app-main .ax-row-actions > button.ax-btn-danger {
+  color: var(--captain-color-danger-text);
+}
+
+.ax-row-actions > button.ax-btn:hover:not(:disabled),
+.ax-table td.is-end > button.ax-btn:hover:not(:disabled),
+.app-main .ax-table td.is-end > button.ax-btn:hover:not(:disabled),
+.app-main .ax-row-actions > button.ax-btn:hover:not(:disabled) {
+  background: var(--captain-color-accent-fill);
+}
+
+.ax-row-actions > button.ax-btn-danger:hover:not(:disabled),
+.ax-table td.is-end > button.ax-btn-danger:hover:not(:disabled),
+.app-main .ax-table td.is-end > button.ax-btn-danger:hover:not(:disabled),
+.app-main .ax-row-actions > button.ax-btn-danger:hover:not(:disabled) {
+  background: var(--captain-color-danger-fill);
+}
+
+/* Locked fields look like text, not like something to type in. */
+.ax-field input:read-only:not([type='checkbox'], [type='radio'], [type='range'], [type='file'], [type='color']),
+.ax-field :is(input, select, textarea):disabled {
+  border-color: var(--captain-color-line);
+  background: var(--captain-color-sunken);
+  color: var(--captain-color-muted);
+  opacity: 1;
+}
+
 .ax-table__shape span {
   display: block;
   width: 70%;
@@ -747,6 +790,7 @@ button.ax-page-btn.is-active,
 }
 
 .ax-form-grid > .is-wide,
+.ax-form-grid > :has(> .ax-secret),
 .ax-form-grid > :is(.ax-alert, .ax-table-wrap, .ax-datatable, .ax-destination-picker) {
   grid-column: 1 / -1;
 }
@@ -1816,7 +1860,7 @@ button.ax-form-section__toggle,
 }
 
 .ax-savebar p {
-  flex: 1 1 12rem;
+  flex: 1 1 16rem;
   margin: 0;
 }
 
@@ -1919,6 +1963,10 @@ button.ax-btn .ax-spinner,
   text-align: center;
 }
 
+.ax-table .ax-col-check input {
+  vertical-align: middle;
+}
+
 .ax-col-expand,
 .ax-table th.ax-col-expand,
 .ax-table td.ax-col-expand {
@@ -2007,6 +2055,27 @@ button.ax-row-expand.is-open .ax-row-expand__icon {
   flex-wrap: wrap;
   gap: 0.6rem;
   margin-top: 1rem;
+}
+
+.ax-secret {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--captain-space-2);
+}
+
+.ax-secret > input {
+  flex: 1 1 11rem;
+  min-width: 0;
+}
+
+.ax-bulkbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--captain-space-3);
+  padding: var(--captain-space-2) var(--captain-space-4);
+  border-bottom: 1px solid var(--captain-color-line);
+  background: var(--captain-color-accent-fill);
 }
 
 .ax-actions-inline {

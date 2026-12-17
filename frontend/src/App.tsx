@@ -126,6 +126,13 @@ function applyNavPayload(
 const HOME_PATH = '/systemwatch';
 const LOGIN_PATH = '/login';
 
+/** Lists whose rows open at their own address, such as /extensions/{id}. */
+const RECORD_PAGES = ['/extensions', '/queues', '/trunks', '/ivr'];
+
+function isRecordPage(path: string, base: string): boolean {
+  return path === base || path.startsWith(`${base}/`);
+}
+
 function pageAllowed(path: string, items: NavItem[]): boolean {
   if (path === '/setup' || path === LOGIN_PATH) {
     return true;
@@ -133,7 +140,7 @@ function pageAllowed(path: string, items: NavItem[]): boolean {
   return items.some(
     (item) =>
       item.path === path ||
-      ((item.path === '/queues' || item.path === '/trunks') && path.startsWith(`${item.path}/`)),
+      (RECORD_PAGES.includes(item.path) && isRecordPage(path, item.path)),
   );
 }
 
@@ -228,6 +235,8 @@ function AppFrame({ onSessionKey }: { onSessionKey: (key: string) => void }) {
     const pathOnly = (path.split('?')[0] ?? path) || HOME_PATH;
     setPage(pathOnly);
     syncUrl(path, mode);
+    // A list that has a record open listens for this, so its own menu link brings the list back.
+    window.dispatchEvent(new PopStateEvent('popstate'));
   }
 
   useEffect(() => {
@@ -522,7 +531,7 @@ function AppFrame({ onSessionKey }: { onSessionKey: (key: string) => void }) {
     [categories, items],
   );
 
-  const currentItem = items.find((item) => item.path === page);
+  const currentItem = items.find((item) => item.path === page || (RECORD_PAGES.includes(item.path) && isRecordPage(page, item.path)));
   const inTenant = tenant !== null;
 
   useEffect(() => {
@@ -790,7 +799,7 @@ function AppFrame({ onSessionKey }: { onSessionKey: (key: string) => void }) {
     onToggle: cat.id === 'home' ? undefined : () => toggleCategory(cat.id),
     items: cat.items.map((item) => {
       const ItemIcon = iconForPath(item.path, item.id);
-      const active = page === item.path || ((item.path === '/queues' || item.path === '/trunks') && page.startsWith(`${item.path}/`));
+      const active = page === item.path || (RECORD_PAGES.includes(item.path) && isRecordPage(page, item.path));
       return {
         id: item.id,
         label: item.label,
@@ -888,7 +897,7 @@ function AppFrame({ onSessionKey }: { onSessionKey: (key: string) => void }) {
             <GroupsPage onGo={goTo} />
           ) : page === '/directory' || page === '/directory/people' || page === '/directory/guide' ? (
             <DirectoryPage onGo={goTo} />
-          ) : page === '/extensions' || page === '/devices' ? (
+          ) : isRecordPage(page, '/extensions') || page === '/devices' ? (
             <ExtensionsPage tenant={tenant} user={user} />
           ) : page === '/asterisk/global-sip' ? (
             <GlobalSipPage />
@@ -918,7 +927,7 @@ function AppFrame({ onSessionKey }: { onSessionKey: (key: string) => void }) {
             <CertsPage />
           ) : page === '/voicemail' || page.startsWith('/voicemail/') ? (
             <VoicemailPage />
-          ) : page === '/trunks' || page.startsWith('/trunks/') ? (
+          ) : isRecordPage(page, '/trunks') ? (
             <TrunksPage />
           ) : page === '/inbound' ? (
             <InboundPage />
@@ -946,7 +955,7 @@ function AppFrame({ onSessionKey }: { onSessionKey: (key: string) => void }) {
             <LogsPage platformAdmin={user.is_platform_admin} inTenant={inTenant} />
           ) : page === '/ringgroups' ? (
             <RinggroupsPage />
-          ) : page === '/queues' || page.startsWith('/queues/') ? (
+          ) : isRecordPage(page, '/queues') ? (
             <QueuesPage />
           ) : page === '/queue-analytics' || page === '/queue-reports' ? (
             <QueueReportsPage />

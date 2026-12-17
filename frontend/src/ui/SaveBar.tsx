@@ -8,11 +8,14 @@ type Props = {
   onSave: () => void;
   onDiscard: () => void;
   saveLabel?: string;
+  discardLabel?: string;
+  /** Shown in place of "You have unsaved changes". */
+  message?: string;
   error?: string | null;
 };
 
 /** Stays at the bottom of a record while something is not saved. */
-export function SaveBar({ dirty, busy = false, onSave, onDiscard, saveLabel, error }: Props) {
+export function SaveBar({ dirty, busy = false, onSave, onDiscard, saveLabel, discardLabel, message, error }: Props) {
   const t = useT('captaincore');
   useEffect(() => {
     if (!dirty) {
@@ -30,10 +33,10 @@ export function SaveBar({ dirty, busy = false, onSave, onDiscard, saveLabel, err
   return (
     <div className="ax-savebar" role="region" aria-label={t('save.unsaved')}>
       <p className={error ? 'is-error' : undefined} role={error ? 'alert' : undefined}>
-        {error || t('save.unsaved')}
+        {error || message || t('save.unsaved')}
       </p>
       <Button disabled={busy} onClick={onDiscard}>
-        {t('save.discard')}
+        {discardLabel ?? t('save.discard')}
       </Button>
       <Button variant="primary" busy={busy} onClick={onSave}>
         {saveLabel ?? t('save.save')}

@@ -1,3 +1,4 @@
+import { useT } from '../i18n';
 import { Modal } from './Modal';
 import { Button } from './Button';
 
@@ -10,7 +11,8 @@ type Props = {
   onConfirm: () => void;
 };
 
-export function Confirm({ title, body, confirmLabel = 'Confirm', danger, onCancel, onConfirm }: Props) {
+export function Confirm({ title, body, confirmLabel, danger, onCancel, onConfirm }: Props) {
+  const t = useT('captaincore');
   return (
     <Modal
       title={title}
@@ -19,10 +21,10 @@ export function Confirm({ title, body, confirmLabel = 'Confirm', danger, onCance
       footer={
         <>
           <Button variant="secondary" onClick={onCancel}>
-            Cancel
+            {t('action.cancel')}
           </Button>
           <Button variant={danger ? 'danger' : 'primary'} onClick={onConfirm}>
-            {confirmLabel}
+            {confirmLabel ?? t('action.confirm')}
           </Button>
         </>
       }

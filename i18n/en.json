@@ -149,5 +149,16 @@
   "action.close": "Close",
   "toggle.on": "On",
   "toggle.off": "Off",
-  "page.back": "Back"
+  "page.back": "Back",
+  "secret.show": "Show",
+  "secret.hide": "Hide",
+  "secret.copy": "Copy",
+  "secret.generate": "Generate",
+  "secret.copy_failed": "Could not copy. Select the text and copy it yourself.",
+  "save.leave_title": "Leave without saving?",
+  "save.leave_body": "The changes on this page will be lost.",
+  "save.leave": "Leave",
+  "action.cancel": "Cancel",
+  "action.confirm": "Confirm",
+  "filter.selected": "{{n}} selected"
 }

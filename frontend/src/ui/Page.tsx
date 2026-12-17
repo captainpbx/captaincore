@@ -1,4 +1,6 @@
 import { useCallback, useState, type ReactNode } from 'react';
+import { useT } from '../i18n';
+import { Confirm } from './Confirm';
 import { Spinner } from './EmptyState';
 
 type Props = {
@@ -6,7 +8,8 @@ type Props = {
   lede?: ReactNode;
   meta?: ReactNode;
   actions?: ReactNode;
-  back?: { label: string; onClick: () => void };
+  /** With `dirty`, leaving asks first. */
+  back?: { label: string; onClick: () => void; dirty?: boolean };
   children: ReactNode;
   className?: string;
   /** First-load fetch: keep the title, replace the body with a spinner. */
@@ -14,13 +17,15 @@ type Props = {
 };
 
 export function Page({ title, lede, meta, actions, back, children, className, loading = false }: Props) {
+  const t = useT('captaincore');
+  const [leaving, setLeaving] = useState(false);
   const extra = className ? ` ${className}` : '';
   return (
     <section className={`ax-page${extra}`} aria-labelledby="ax-page-title">
       <header className="ax-page-head">
         <div>
           {back ? (
-            <button type="button" className="ax-page-back ax-view-ok" onClick={back.onClick}>
+            <button type="button" className="ax-page-back ax-view-ok" onClick={() => (back.dirty ? setLeaving(true) : back.onClick())}>
               {back.label}
             </button>
           ) : null}
@@ -35,6 +40,16 @@ export function Page({ title, lede, meta, actions, back, children, className, lo
         ) : null}
       </header>
       {loading ? <Spinner block /> : children}
+      {leaving && back ? (
+        <Confirm
+          title={t('save.leave_title')}
+          body={t('save.leave_body')}
+          confirmLabel={t('save.leave')}
+          danger
+          onCancel={() => setLeaving(false)}
+          onConfirm={back.onClick}
+        />
+      ) : null}
     </section>
   );
 }
