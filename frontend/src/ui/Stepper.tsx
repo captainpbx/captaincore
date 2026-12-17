@@ -7,7 +7,7 @@ export function Stepper({ steps, current, onSelect }: { steps: readonly Step[]; 
       {steps.map((item, i) => (
         <li key={item.id} className={i === current ? 'is-current' : i < current ? 'is-done' : undefined}>
           {onSelect ? (
-            <button type="button" aria-current={i === current ? 'step' : undefined} onClick={() => onSelect(i)}>
+            <button type="button" className="ax-view-ok" aria-current={i === current ? 'step' : undefined} onClick={() => onSelect(i)}>
               {item.title}
             </button>
           ) : (
