@@ -1,31 +1,70 @@
-/* CaptainPBX design tokens - the only default palette.
-   Modules and shell use var(--captain-*). Never hard-code brand colors.
-   Light/dark palettes switch via html[data-theme="light"|"dark"].
-   OEM / reseller: edit brand/overrides.css (loaded last). Do not copy palettes into modules.
-   Operators: Settings → product name / logo writes the same --captain-brand-* variables at runtime. */
+/* CaptainPBX design tokens. Three layers: brand, meaning, part.
+   Light/dark switch via html[data-theme="light"|"dark"].
+   A reseller overrides brand primitives in brand/overrides.css or /brand/theme.css.
+   Modules read meaning tokens, never brand primitives, and never hard-code colors. */
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("./fonts/inter-400.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("./fonts/inter-500.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("./fonts/inter-600.woff2") format("woff2");
+}
 
 :root {
-  --captain-font-sans: "Segoe UI", system-ui, sans-serif;
+  --captain-font-sans: "Inter", system-ui, sans-serif;
   --captain-font-mono: ui-monospace, "Cascadia Code", monospace;
-  /* One step above the browser default (16px → 18px). rem sizes follow this. */
-  --captain-root-font-size: 112.5%;
+  --captain-root-font-size: 100%;
 
-  --captain-radius-sm: 0.45rem;
-  --captain-radius-md: 0.65rem;
-  --captain-radius-lg: 1rem;
-  --captain-radius-xl: 1.25rem;
+  --captain-text-xs: 0.8125rem;
+  --captain-text-sm: 0.875rem;
+  --captain-text-md: 0.9375rem;
+  --captain-text-lg: 1.0625rem;
+  --captain-text-xl: 1.375rem;
+
+  --captain-space-1: 0.25rem;
+  --captain-space-2: 0.5rem;
+  --captain-space-3: 0.75rem;
+  --captain-space-4: 1rem;
+  --captain-space-5: 1.5rem;
+  --captain-space-6: 2rem;
+
+  --captain-radius-sm: 0.25rem;
+  --captain-radius-md: 0.375rem;
+  --captain-radius-lg: 0.5rem;
+  --captain-radius-xl: 0.75rem;
   --captain-radius-pill: 999px;
-  --captain-header-height: 4.6rem;
-  --captain-footer-pad: 2rem;
-  --captain-nav-width: 17.5rem;
+
+  --captain-header-height: 3.5rem;
+  --captain-footer-pad: 1.5rem;
+  --captain-nav-width: 14.5rem;
+  --captain-portal-nav-width: 12rem;
+  --captain-nav-rail: 3.5rem;
   --captain-nav-side: left;
+  --captain-page-pad: 1rem;
+  --captain-control-height: 2.25rem;
+  --captain-row-height: 2.5rem;
 
   --captain-brand-name: "Captain";
   --captain-brand-product: "PBX";
   --captain-brand-tagline: "Next-Generation Voice Platform";
   --captain-brand-logo: url("/brand/logo-lockup.png");
-
-  /* Brand primitives from the identity sheet. Re-brand by overriding these. */
   --captain-brand-navy: #0d1b2a;
   --captain-brand-primary: #2b6cdf;
   --captain-brand-cyan: #3ecbff;
@@ -40,63 +79,69 @@
     var(--captain-brand-purple) 68%,
     var(--captain-brand-magenta) 100%
   );
-  --captain-icon-gradient: linear-gradient(135deg, var(--captain-brand-primary), var(--captain-brand-cyan));
 
   color-scheme: dark;
   --captain-color-bg: var(--captain-brand-navy);
-  --captain-color-bg-accent: #16324d;
-  --captain-color-surface: #132536;
-  --captain-color-surface-raised: #173049;
-  --captain-color-text: #f4f7fb;
-  --captain-color-muted: #9eb0c6;
+  --captain-color-bg-accent: var(--captain-brand-navy);
+  --captain-color-surface: color-mix(in srgb, var(--captain-brand-navy) 94%, #fff);
+  --captain-color-surface-raised: color-mix(in srgb, var(--captain-brand-navy) 90%, #fff);
+  --captain-color-text: #eef2f7;
+  --captain-color-muted: color-mix(in srgb, var(--captain-brand-navy) 36%, #fff);
   --captain-color-accent: var(--captain-brand-cyan);
   --captain-color-accent-2: var(--captain-brand-cyan);
   --captain-color-accent-3: var(--captain-brand-primary);
-  --captain-color-accent-fill: color-mix(in srgb, var(--captain-brand-cyan) 18%, var(--captain-color-surface-raised));
-  --captain-color-on-accent: #e8f7ff;
-  --captain-color-chip: #1a334c;
-  --captain-color-line: #2a4560;
+  --captain-color-accent-fill: color-mix(in srgb, var(--captain-brand-cyan) 13%, var(--captain-brand-navy));
+  --captain-color-on-accent: #ffffff;
+  --captain-color-chip: var(--captain-color-surface-raised);
+  --captain-color-line: color-mix(in srgb, var(--captain-brand-navy) 85%, #fff);
+  --captain-color-line-strong: color-mix(in srgb, var(--captain-brand-navy) 72%, #fff);
   --captain-color-border: var(--captain-color-line);
-  --captain-head-bg: var(--captain-color-accent-fill);
+  --captain-head-bg: transparent;
   --captain-head-fg: var(--captain-color-text);
   --captain-head-bar: var(--captain-color-accent);
   --captain-color-danger: #ff5d7a;
+  --captain-color-danger-text: #ff8ba0;
   --captain-color-danger-fill: color-mix(in srgb, var(--captain-color-danger) 14%, transparent);
   --captain-color-warning: #ffb020;
-  --captain-color-success: var(--captain-brand-teal);
+  --captain-color-warning-text: #ffc65c;
+  --captain-color-success: #00c48c;
+  --captain-color-success-text: #4fdcb4;
   --captain-color-focus: var(--captain-brand-cyan);
-  --captain-shadow: 0 12px 40px rgb(13 27 42 / 28%);
-  --captain-shadow-sm: 0 2px 8px rgb(13 27 42 / 18%);
+  --captain-color-banner: color-mix(in srgb, var(--captain-brand-primary) 22%, var(--captain-color-surface));
+  --captain-shadow: 0 16px 40px rgb(0 0 0 / 45%);
+  --captain-shadow-sm: none;
+  --captain-series-1: var(--captain-brand-cyan);
+  --captain-series-2: color-mix(in srgb, var(--captain-brand-cyan) 35%, var(--captain-brand-navy));
 
-  --captain-btn-bg: color-mix(in srgb, var(--captain-brand-cyan) 26%, var(--captain-color-surface-raised));
-  --captain-btn-fg: #e8f7ff;
-  --captain-btn-hover: color-mix(in srgb, var(--captain-brand-cyan) 40%, var(--captain-color-surface-raised));
+  --captain-btn-bg: var(--captain-brand-primary);
+  --captain-btn-fg: #ffffff;
+  --captain-btn-hover: color-mix(in srgb, var(--captain-brand-primary) 88%, #000);
   --captain-btn-radius: var(--captain-radius-md);
-  --captain-btn-secondary-bg: var(--captain-color-surface-raised);
+  --captain-btn-secondary-bg: var(--captain-color-surface);
   --captain-btn-secondary-fg: var(--captain-color-text);
-  --captain-btn-secondary-border: color-mix(in srgb, var(--captain-brand-cyan) 32%, var(--captain-color-line));
+  --captain-btn-secondary-border: var(--captain-color-line-strong);
 
   --captain-input-bg: var(--captain-color-surface);
   --captain-input-fg: var(--captain-color-text);
-  --captain-input-border: var(--captain-color-line);
+  --captain-input-border: var(--captain-color-line-strong);
   --captain-input-placeholder: var(--captain-color-muted);
   --captain-input-radius: var(--captain-radius-md);
 
-  --captain-dropdown-bg: var(--captain-color-surface-raised);
+  --captain-dropdown-bg: var(--captain-color-surface);
   --captain-dropdown-fg: var(--captain-color-text);
   --captain-dropdown-border: var(--captain-color-line);
 
   --captain-row-bg: var(--captain-color-surface);
-  --captain-row-alt: color-mix(in srgb, var(--captain-brand-cyan) 6%, var(--captain-color-surface));
-  --captain-row-hover: color-mix(in srgb, var(--captain-brand-cyan) 10%, var(--captain-color-surface));
+  --captain-row-alt: var(--captain-color-surface);
+  --captain-row-hover: rgb(255 255 255 / 5%);
   --captain-row-border: var(--captain-color-line);
 
   --captain-menu-fg: var(--captain-color-text);
   --captain-menu-muted: var(--captain-color-muted);
-  --captain-menu-hover-bg: color-mix(in srgb, var(--captain-brand-cyan) 10%, transparent);
-  --captain-menu-active-bg: color-mix(in srgb, var(--captain-brand-cyan) 16%, transparent);
-  --captain-menu-active-fg: var(--captain-brand-cyan);
-  --captain-menu-active-bar: var(--captain-brand-cyan);
+  --captain-menu-hover-bg: rgb(255 255 255 / 5%);
+  --captain-menu-active-bg: var(--captain-color-accent-fill);
+  --captain-menu-active-fg: var(--captain-color-accent);
+  --captain-menu-active-bar: var(--captain-color-accent);
 
   --captain-crumb-fg: var(--captain-color-muted);
   --captain-crumb-current: var(--captain-color-text);
@@ -109,84 +154,61 @@
 
 [data-theme="dark"] {
   color-scheme: dark;
-  --captain-color-bg: var(--captain-brand-navy);
-  --captain-color-bg-accent: #16324d;
-  --captain-color-surface: #132536;
-  --captain-color-surface-raised: #173049;
-  --captain-color-text: #f4f7fb;
-  --captain-color-muted: #9eb0c6;
-  --captain-color-accent: var(--captain-brand-cyan);
-  --captain-color-accent-2: var(--captain-brand-cyan);
-  --captain-color-accent-3: var(--captain-brand-primary);
-  --captain-color-accent-fill: color-mix(in srgb, var(--captain-brand-cyan) 18%, var(--captain-color-surface-raised));
-  --captain-color-on-accent: #e8f7ff;
-  --captain-color-chip: #1a334c;
-  --captain-color-line: #2a4560;
-  --captain-color-border: var(--captain-color-line);
-  --captain-head-bg: var(--captain-color-accent-fill);
-  --captain-head-fg: var(--captain-color-text);
-  --captain-head-bar: var(--captain-color-accent);
-  --captain-color-danger: #ff5d7a;
-  --captain-color-danger-fill: color-mix(in srgb, var(--captain-color-danger) 14%, transparent);
-  --captain-color-warning: #ffb020;
-  --captain-color-success: var(--captain-brand-teal);
-  --captain-color-focus: var(--captain-brand-cyan);
-  --captain-shadow: 0 16px 48px rgb(0 0 0 / 35%);
-  --captain-shadow-sm: 0 2px 10px rgb(0 0 0 / 28%);
-  --captain-input-bg: #102233;
-  --captain-dropdown-bg: #173049;
-  --captain-row-alt: color-mix(in srgb, var(--captain-brand-cyan) 7%, var(--captain-color-surface));
-  --captain-row-hover: color-mix(in srgb, var(--captain-brand-cyan) 12%, var(--captain-color-surface));
-  --captain-menu-hover-bg: color-mix(in srgb, var(--captain-brand-cyan) 10%, transparent);
-  --captain-menu-active-bg: color-mix(in srgb, var(--captain-brand-cyan) 16%, transparent);
-  --captain-menu-active-fg: var(--captain-brand-cyan);
-  --captain-menu-active-bar: var(--captain-brand-cyan);
-  --captain-btn-bg: color-mix(in srgb, var(--captain-brand-cyan) 26%, var(--captain-color-surface-raised));
-  --captain-btn-fg: #e8f7ff;
-  --captain-btn-hover: color-mix(in srgb, var(--captain-brand-cyan) 40%, var(--captain-color-surface-raised));
-  --captain-btn-secondary-border: color-mix(in srgb, var(--captain-brand-cyan) 32%, var(--captain-color-line));
-  --captain-page-current: var(--captain-color-accent-fill);
 }
 
 [data-theme="light"] {
   color-scheme: light;
-  --captain-color-bg: #ffffff;
-  --captain-color-bg-accent: #ffffff;
+  --captain-color-bg: var(--captain-brand-mist);
+  --captain-color-bg-accent: var(--captain-brand-mist);
   --captain-color-surface: #ffffff;
   --captain-color-surface-raised: #ffffff;
   --captain-color-text: var(--captain-brand-navy);
-  --captain-color-muted: #5b6f86;
-  --captain-color-accent: var(--captain-brand-primary);
+  --captain-color-muted: color-mix(in srgb, var(--captain-brand-navy) 68%, #fff);
+  --captain-color-accent: color-mix(in srgb, var(--captain-brand-primary) 90%, #000);
   --captain-color-accent-2: var(--captain-brand-cyan);
-  --captain-color-accent-3: var(--captain-brand-purple);
-  --captain-color-accent-fill: color-mix(in srgb, var(--captain-brand-primary) 10%, #ffffff);
+  --captain-color-accent-3: var(--captain-brand-primary);
+  --captain-color-accent-fill: color-mix(in srgb, var(--captain-brand-primary) 10%, #fff);
   --captain-color-on-accent: #ffffff;
-  --captain-color-chip: #f4f7fb;
-  --captain-color-line: #d5deea;
+  --captain-color-chip: color-mix(in srgb, var(--captain-brand-navy) 4%, #fff);
+  --captain-color-line: color-mix(in srgb, var(--captain-brand-navy) 12%, #fff);
+  --captain-color-line-strong: color-mix(in srgb, var(--captain-brand-navy) 24%, #fff);
   --captain-color-border: var(--captain-color-line);
-  --captain-head-bg: var(--captain-color-accent-fill);
+  --captain-head-bg: transparent;
   --captain-head-fg: var(--captain-color-text);
   --captain-head-bar: var(--captain-color-accent);
   --captain-color-danger: #d61f4e;
+  --captain-color-danger-text: #b5163f;
   --captain-color-danger-fill: color-mix(in srgb, var(--captain-color-danger) 10%, transparent);
-  --captain-color-warning: #c47b00;
+  --captain-color-warning: #d98a00;
+  --captain-color-warning-text: #8a5600;
   --captain-color-success: #00986c;
-  --captain-color-focus: var(--captain-brand-primary);
-  --captain-shadow: 0 16px 48px rgb(13 27 42 / 10%);
-  --captain-shadow-sm: 0 2px 10px rgb(13 27 42 / 8%);
+  --captain-color-success-text: #04704f;
+  --captain-color-focus: var(--captain-color-accent);
+  --captain-color-banner: color-mix(in srgb, var(--captain-brand-primary) 10%, #fff);
+  --captain-shadow: 0 12px 32px rgb(13 27 42 / 16%), 0 2px 6px rgb(13 27 42 / 8%);
+  --captain-shadow-sm: none;
+  --captain-series-1: var(--captain-brand-primary);
+  --captain-series-2: color-mix(in srgb, var(--captain-brand-primary) 30%, #fff);
   --captain-input-bg: #ffffff;
   --captain-dropdown-bg: #ffffff;
   --captain-row-alt: #ffffff;
-  --captain-row-hover: color-mix(in srgb, var(--captain-brand-primary) 6%, #ffffff);
-  --captain-menu-hover-bg: color-mix(in srgb, var(--captain-brand-primary) 8%, transparent);
-  --captain-menu-active-bg: color-mix(in srgb, var(--captain-brand-primary) 12%, transparent);
-  --captain-menu-active-fg: var(--captain-brand-primary);
-  --captain-menu-active-bar: var(--captain-brand-primary);
+  --captain-row-hover: color-mix(in srgb, var(--captain-brand-navy) 4%, transparent);
+  --captain-menu-hover-bg: color-mix(in srgb, var(--captain-brand-navy) 4%, transparent);
+  --captain-menu-active-bg: var(--captain-color-accent-fill);
+  --captain-menu-active-fg: var(--captain-color-accent);
+  --captain-menu-active-bar: var(--captain-color-accent);
   --captain-btn-bg: var(--captain-brand-primary);
   --captain-btn-fg: #ffffff;
-  --captain-btn-hover: color-mix(in srgb, var(--captain-brand-primary) 86%, #000000);
+  --captain-btn-hover: color-mix(in srgb, var(--captain-brand-primary) 88%, #000);
   --captain-btn-secondary-bg: #ffffff;
   --captain-btn-secondary-fg: var(--captain-color-text);
-  --captain-btn-secondary-border: color-mix(in srgb, var(--captain-color-accent) 42%, var(--captain-color-line));
+  --captain-btn-secondary-border: var(--captain-color-line-strong);
   --captain-page-current: var(--captain-color-accent-fill);
+}
+
+@media (max-width: 800px) {
+  :root {
+    --captain-control-height: 2.75rem;
+    --captain-row-height: 2.75rem;
+  }
 }

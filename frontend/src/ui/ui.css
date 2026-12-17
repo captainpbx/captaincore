@@ -208,7 +208,7 @@ button.ax-btn-pill:hover:not(:disabled),
 .data-table th {
   background: var(--captain-head-bg);
   color: var(--captain-head-fg);
-  font-size: 0.72rem;
+  font-size: var(--captain-text-xs);
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -324,7 +324,7 @@ button.ax-row-expand.is-open .ax-row-expand__icon {
 }
 
 .ax-table-compact th {
-  font-size: 0.68rem;
+  font-size: var(--captain-text-xs);
   white-space: nowrap;
 }
 
@@ -608,7 +608,7 @@ button.ax-row-expand.is-open .ax-row-expand__icon {
   border: 1px solid var(--captain-color-line);
   background: var(--captain-color-chip);
   color: var(--captain-color-accent);
-  font-size: 0.68rem;
+  font-size: var(--captain-text-xs);
   font-weight: 700;
   line-height: 1;
   cursor: help;
@@ -630,7 +630,7 @@ button.ax-help,
   border: 1px solid var(--captain-color-line);
   background: var(--captain-color-chip);
   color: var(--captain-color-accent);
-  font-size: 0.68rem;
+  font-size: var(--captain-text-xs);
   font-weight: 700;
   line-height: 1;
   cursor: help;
@@ -887,7 +887,7 @@ button.ax-help.is-open,
 .ax-modal-eyebrow {
   margin: 0 0 0.25rem;
   color: var(--captain-color-accent);
-  font-size: 0.72rem;
+  font-size: var(--captain-text-xs);
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -1019,7 +1019,7 @@ button.ax-modal-close:hover,
 
 .ax-stepper li {
   color: var(--captain-color-muted);
-  font-size: 0.72rem;
+  font-size: var(--captain-text-xs);
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -1153,7 +1153,7 @@ button.ax-modal-close:hover,
   display: block;
   margin-bottom: 0.1rem;
   color: var(--captain-color-muted);
-  font-size: 0.68rem;
+  font-size: var(--captain-text-xs);
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -1350,7 +1350,7 @@ button.ax-tab[aria-selected='true'],
   height: 1.25rem;
   padding: 0 0.35rem;
   border-radius: var(--captain-radius-pill);
-  font-size: 0.72rem;
+  font-size: var(--captain-text-xs);
   font-weight: 700;
   background: color-mix(in srgb, currentColor 18%, transparent);
 }
@@ -1469,7 +1469,7 @@ button.ax-tab[aria-selected='true'],
 .ax-audio__times {
   display: flex;
   justify-content: space-between;
-  font-size: 0.72rem;
+  font-size: var(--captain-text-xs);
   font-variant-numeric: tabular-nums;
   color: var(--captain-color-muted);
 }
@@ -1985,7 +1985,7 @@ button.ax-tab[aria-selected='true'],
   border-radius: var(--captain-radius-sm);
 }
 .ax-aslot-clip__label {
-  font-size: 0.72rem;
+  font-size: var(--captain-text-xs);
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--captain-color-muted);

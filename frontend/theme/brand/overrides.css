@@ -5,15 +5,19 @@
    Semantic chrome (buttons, nav, fills) is derived in tokens.css per light/dark.
    Override only brand primitives unless you need to retune a theme mapping.
 
+   A complete rebrand is five values. Set both the light accent (primary)
+   and the dark accent (cyan). Optional: navy, mist, and the font.
+
    Example:
 
    :root {
      --captain-brand-name: "Acme Voice";
      --captain-brand-product: "PBX";
-     --captain-brand-tagline: "Voice for every desk";
      --captain-brand-logo: url("/brand/logo-mark.png");
-     --captain-brand-navy: #0b1f1c;
      --captain-brand-primary: #0f7a6c;
      --captain-brand-cyan: #2ad4c0;
+     --captain-brand-navy: #0b1f1c;
+     --captain-brand-mist: #f4f7f6;
+     --captain-font-sans: "Inter", system-ui, sans-serif;
    }
 */
