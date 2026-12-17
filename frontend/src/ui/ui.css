@@ -1027,6 +1027,28 @@ button.ax-modal-close:hover,
   border-bottom: 2px solid var(--captain-color-line);
 }
 
+.ax-stepper li button {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: start;
+  text-transform: inherit;
+  cursor: pointer;
+}
+
+.ax-stepper li button:hover {
+  color: var(--captain-color-text);
+}
+
+.ax-stepper li button:focus-visible {
+  outline: 2px solid var(--captain-color-focus);
+  outline-offset: 2px;
+}
+
 .ax-stepper li.is-done {
   color: var(--captain-color-success);
   border-bottom-color: var(--captain-color-success);
