@@ -101,6 +101,21 @@ final class FeatureCodeRegistryTest extends TestCase
         $registry->compileFeaturesContext(TenantContext::forTenant(self::TENANT), 'tenant-demo-features');
     }
 
+    public function testANewDefaultCodeStepsAsideForATenantsOwnChoice(): void
+    {
+        $store = new class implements FeatureCodeOverrideStore {
+            public function forTenant(TenantContext $context): array
+            {
+                return ['alpha.code' => ['pattern' => '*43', 'enabled' => null]];
+            }
+        };
+        $a = $this->provider('alpha.code', 'alpha', 'Alpha', '*97', ['NoOp(a)', 'Hangup()']);
+        $b = $this->provider('beta.code', 'beta', 'Beta', '*43', ['NoOp(b)', 'Hangup()']);
+        $body = (new FeatureCodeRegistry([$a, $b], $store))->compileFeaturesContext(TenantContext::forTenant(self::TENANT), 'tenant-demo-features');
+        self::assertStringContainsString('exten => *43,1,NoOp(a)', $body);
+        self::assertStringNotContainsString('NoOp(b)', $body);
+    }
+
     public function testDisabledCodeSkipsCollision(): void
     {
         $store = new class implements FeatureCodeOverrideStore {

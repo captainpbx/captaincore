@@ -73,9 +73,35 @@ final class FeatureCodeRegistry
                 $decl->help,
             );
         }
+        $out = $this->yieldToTenantChoices($out);
         usort($out, static fn (EffectiveFeatureCode $a, EffectiveFeatureCode $b): int => [$a->moduleId, $a->label, $a->id] <=> [$b->moduleId, $b->label, $b->id]);
 
         return $out;
+    }
+
+    /**
+     * A code this tenant never touched steps aside when the tenant already gave its digits to another code.
+     * Without this, an update that brings a new default code could stop Apply for everyone.
+     *
+     * @param list<EffectiveFeatureCode> $codes
+     * @return list<EffectiveFeatureCode>
+     */
+    private function yieldToTenantChoices(array $codes): array
+    {
+        $chosen = array_filter($codes, static fn (EffectiveFeatureCode $c): bool => $c->enabled && $c->patternOverridden);
+
+        return array_map(function (EffectiveFeatureCode $c) use ($chosen): EffectiveFeatureCode {
+            if (!$c->enabled || $c->patternOverridden || $c->enabledOverridden) {
+                return $c;
+            }
+            foreach ($chosen as $other) {
+                if ($this->patternsOverlap($c, $other)) {
+                    return new EffectiveFeatureCode($c->id, $c->moduleId, $c->label, $c->defaultPattern, $c->pattern, false, $c->enabledByDefault, false, false, $c->prefix, $c->help);
+                }
+            }
+
+            return $c;
+        }, $codes);
     }
 
     /**
