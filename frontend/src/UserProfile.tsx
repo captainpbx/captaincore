@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { ThemeSwitcher } from './Brand';
+import { TextSizeSwitcher, ThemeSwitcher } from './Brand';
 import { IconUser } from './icons';
 import { api, type AuthUser, type Tenant } from './api';
 import { useI18n, useT } from './i18n';
-import { applyPreferenceBag, type ThemePreference } from './theme';
+import { applyPreferenceBag, type TextSize, type ThemePreference } from './theme';
 
 type Props = {
   user: AuthUser;
@@ -73,6 +73,13 @@ export function UserProfile({ user, tenant = null, who, onLogout }: Props) {
     }
   }
 
+  async function persistTextSize(size: TextSize): Promise<void> {
+    const res = await api('PUT', '/api/v1/auth/preferences', { text_size: size });
+    if (res.ok) {
+      applyPreferenceBag(res.data.preferences);
+    }
+  }
+
   async function persistLanguage(next: string): Promise<void> {
     const res = await api('PUT', '/api/v1/auth/preferences', { language: next });
     if (!res.ok) {
@@ -105,6 +112,7 @@ export function UserProfile({ user, tenant = null, who, onLogout }: Props) {
             {user.email ? <span>{user.email}</span> : null}
           </div>
           <ThemeSwitcher onPersist={persistTheme} />
+          <TextSizeSwitcher onPersist={persistTextSize} />
           <label className="user-profile-pref">
             {t('profile.language')}
             <select

@@ -79,6 +79,14 @@
         }
         document.documentElement.setAttribute('data-theme', theme);
         document.documentElement.style.colorScheme = theme;
+        var size = 'standard';
+        try {
+          size = localStorage.getItem('captain-text-size') || 'standard';
+        } catch (e) {}
+        if (size !== 'small' && size !== 'large' && size !== 'extra') {
+          size = 'standard';
+        }
+        document.documentElement.setAttribute('data-text-size', size);
       })();
     </script>
     <!-- Google tag (gtag.js) -->

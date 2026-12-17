@@ -15,6 +15,9 @@ import {
   subscribeSystemTheme,
   THEME_CHANGE_EVENT,
   writeThemePreference,
+  writeTextSize,
+  readTextSize,
+  type TextSize,
   type ThemePreference,
 } from './theme';
 import { useT } from './i18n';
@@ -83,6 +86,33 @@ export function ThemeSwitcher({ onPersist, busy = false }: ThemeSwitcherProps) {
         ))}
       </div>
     </div>
+  );
+}
+
+const TEXT_SIZE_OPTIONS: TextSize[] = ['small', 'standard', 'large', 'extra'];
+
+export function TextSizeSwitcher({ onPersist, busy = false }: { onPersist?: (size: TextSize) => void | Promise<void>; busy?: boolean }) {
+  const t = useT('captaincore');
+  const [size, setSize] = useState<TextSize>(readTextSize);
+
+  function onChange(next: TextSize): void {
+    writeTextSize(next);
+    setSize(next);
+    void onPersist?.(next);
+  }
+
+  return (
+    <label className="user-profile-pref">
+      {t('profile.textSize')}
+      <select aria-label={t('profile.textSize')} value={size} disabled={busy} onChange={(e) => onChange(e.target.value as TextSize)}>
+        {TEXT_SIZE_OPTIONS.map((id) => (
+          <option key={id} value={id}>
+            {t(`profile.textSize.${id}`)}
+          </option>
+        ))}
+      </select>
+      <span className="user-profile-pref-help">{t('profile.textSizeHelp')}</span>
+    </label>
   );
 }
 

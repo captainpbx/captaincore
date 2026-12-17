@@ -206,6 +206,18 @@
   --captain-page-current: var(--captain-color-accent-fill);
 }
 
+html[data-text-size="small"] {
+  --captain-root-font-size: 93.75%;
+}
+
+html[data-text-size="large"] {
+  --captain-root-font-size: 112.5%;
+}
+
+html[data-text-size="extra"] {
+  --captain-root-font-size: 125%;
+}
+
 @media (max-width: 800px) {
   :root {
     --captain-control-height: 2.75rem;

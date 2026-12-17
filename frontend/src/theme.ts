@@ -28,9 +28,51 @@ export function readThemePreference(): ThemePreference {
   }
 }
 
+export type TextSize = 'small' | 'standard' | 'large' | 'extra';
+
+export const TEXT_SIZE_STORAGE_KEY = 'captain-text-size';
+
+const TEXT_SIZES: TextSize[] = ['small', 'standard', 'large', 'extra'];
+
+export function isTextSize(value: string | null | undefined): value is TextSize {
+  return value === 'small' || value === 'standard' || value === 'large' || value === 'extra';
+}
+
+export function readTextSize(): TextSize {
+  if (typeof window === 'undefined') {
+    return 'standard';
+  }
+  try {
+    const stored = window.localStorage.getItem(TEXT_SIZE_STORAGE_KEY);
+    return isTextSize(stored) ? stored : 'standard';
+  } catch {
+    return 'standard';
+  }
+}
+
+export function applyTextSize(size: TextSize = readTextSize()): void {
+  if (typeof document === 'undefined') {
+    return;
+  }
+  document.documentElement.setAttribute('data-text-size', size);
+}
+
+export function writeTextSize(size: TextSize): void {
+  try {
+    window.localStorage.setItem(TEXT_SIZE_STORAGE_KEY, size);
+  } catch {
+    /* private mode */
+  }
+  applyTextSize(size);
+}
+
 export function applyPreferenceBag(bag: unknown): ThemePreference | null {
   if (bag === null || typeof bag !== 'object') {
     return null;
+  }
+  const size = (bag as { text_size?: unknown }).text_size;
+  if (typeof size === 'string' && isTextSize(size)) {
+    writeTextSize(size);
   }
   const theme = (bag as { theme?: unknown }).theme;
   if (typeof theme !== 'string' || !isThemePreference(theme)) {

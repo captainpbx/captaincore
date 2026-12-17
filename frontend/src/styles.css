@@ -403,6 +403,14 @@ select {
   font-size: 0.82rem;
 }
 
+.user-profile-pref-help {
+  display: block;
+  margin-top: var(--captain-space-1);
+  color: var(--captain-color-muted);
+  font-size: var(--captain-text-xs);
+  font-weight: 400;
+}
+
 .user-profile-pref {
   display: flex;
   flex-direction: column;
