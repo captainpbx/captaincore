@@ -761,7 +761,13 @@ button.ax-page-btn.is-active,
   color: var(--captain-color-text);
 }
 
+.ax-cell-nowrap,
+.ax-datatable td > .ax-linkbtn {
+  white-space: nowrap;
+}
+
 .ax-cell-sub {
+  display: block;
   color: var(--captain-color-muted);
   font-size: var(--captain-text-xs);
   line-height: 1.35;
