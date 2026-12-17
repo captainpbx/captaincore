@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import { Fragment, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { useT } from '../i18n';
 import { ColHelp } from './ColHelp';
 
@@ -234,6 +234,47 @@ export function ReportCard({
       </header>
       <div className="ax-card__body">{children}</div>
     </section>
+  );
+}
+
+/** Days down the side, hours along the top. A darker cell means more. */
+export function Heatmap({
+  label,
+  rows,
+  hours,
+  cell,
+}: {
+  label: string;
+  rows: Array<{ key: string; label: string }>;
+  hours: number[];
+  /** `share` goes from 0 to 1. Null means there is nothing to show. */
+  cell: (row: string, hour: number) => { share: number | null; title?: string };
+}) {
+  return (
+    <div className="ax-heat" role="img" aria-label={label} style={{ gridTemplateColumns: `max-content repeat(${hours.length}, minmax(0.5rem, 1fr))` }}>
+      <span />
+      {hours.map((hour, index) => (
+        <span key={hour} className="ax-heat__hour">
+          {index % 3 === 0 ? hour : ''}
+        </span>
+      ))}
+      {rows.map((row) => (
+        <Fragment key={row.key}>
+          <span className="ax-heat__day">{row.label}</span>
+          {hours.map((hour) => {
+            const { share, title } = cell(row.key, hour);
+            return (
+              <span
+                key={hour}
+                className="ax-heat__cell"
+                title={title}
+                style={share ? { background: `color-mix(in srgb, var(--captain-color-accent) ${Math.round(15 + share * 85)}%, var(--captain-color-surface))` } : undefined}
+              />
+            );
+          })}
+        </Fragment>
+      ))}
+    </div>
   );
 }
 

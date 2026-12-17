@@ -4,9 +4,9 @@
  */
 export { Page, usePageLoading } from './Page';
 export { Metric } from './Metric';
-export { Chart, Legend, Split, Ranking, ReportCard, ReportFrame, type ChartSeries, type ChartTone, type Share } from './charts';
+export { Chart, Heatmap, Legend, Split, Ranking, ReportCard, ReportFrame, type ChartSeries, type ChartTone, type Share } from './charts';
 export { RangeBar } from './RangeBar';
-export { FilterBar, FilterSelect, SearchBox, type FilterChip } from './FilterBar';
+export { FilterBar, FilterInput, FilterSelect, SearchBox, type FilterChip } from './FilterBar';
 export { DataTable, type DataColumn, type SortState } from './DataTable';
 export { Drawer } from './Drawer';
 export { FormSection, RecordForm } from './FormSection';

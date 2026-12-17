@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useT } from '../i18n';
+import { HelpTip } from './HelpTip';
 
 export type FilterChip = { key: string; label: string; onClear: () => void };
 
@@ -51,7 +52,8 @@ type SearchProps = {
   live?: boolean;
 };
 
-export function SearchBox({ value, onSearch, label, placeholder, live = false }: SearchProps) {
+/** Holds what is being typed and passes it on when typing stops. */
+function useTyped(value: string, onSearch: (value: string) => void, live: boolean) {
   const [draft, setDraft] = useState(value);
   const timer = useRef<number | undefined>(undefined);
   const send = useRef(onSearch);
@@ -71,7 +73,15 @@ export function SearchBox({ value, onSearch, label, placeholder, live = false }:
     }
     timer.current = window.setTimeout(() => send.current(next), 450);
   }
+  function now(): void {
+    window.clearTimeout(timer.current);
+    onSearch(draft);
+  }
+  return { draft, change, now };
+}
 
+export function SearchBox({ value, onSearch, label, placeholder, live = false }: SearchProps) {
+  const { draft, change, now } = useTyped(value, onSearch, live);
   return (
     <span className="ax-searchbox">
       <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -88,8 +98,7 @@ export function SearchBox({ value, onSearch, label, placeholder, live = false }:
         onKeyDown={(event) => {
           if (event.key === 'Enter' && !live) {
             event.preventDefault();
-            window.clearTimeout(timer.current);
-            onSearch(draft);
+            now();
           }
         }}
       />
@@ -97,17 +106,49 @@ export function SearchBox({ value, onSearch, label, placeholder, live = false }:
   );
 }
 
+type InputProps = {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  numeric?: boolean;
+};
+
+/** A filter to type in, for a number or an extension. */
+export function FilterInput({ label, value, onChange, numeric = false }: InputProps) {
+  const { draft, change, now } = useTyped(value, onChange, false);
+  return (
+    <label className={`ax-filterselect${value !== '' ? ' is-set' : ''}`}>
+      <span>{label}:</span>
+      <input
+        className="ax-view-ok"
+        inputMode={numeric ? 'numeric' : undefined}
+        value={draft}
+        onChange={(event) => change(numeric ? event.target.value.replace(/\D/g, '') : event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            now();
+          }
+        }}
+      />
+    </label>
+  );
+}
+
 type SelectProps = {
   label: string;
+  help?: string;
+  /** The value that means nothing was picked. */
+  base?: string;
   value: string;
   onChange: (value: string) => void;
   options: ReadonlyArray<{ value: string; label: string }>;
 };
 
 /** A filter that shows its own name, so "All" always says all of what. */
-export function FilterSelect({ label, value, onChange, options }: SelectProps) {
-  return (
-    <label className={`ax-filterselect${value !== '' ? ' is-set' : ''}`}>
+export function FilterSelect({ label, help, base = '', value, onChange, options }: SelectProps) {
+  const select = (
+    <label className={`ax-filterselect${value !== base ? ' is-set' : ''}`}>
       <span>{label}:</span>
       <select className="ax-view-ok" value={value} onChange={(event) => onChange(event.target.value)}>
         {options.map((option) => (
@@ -117,5 +158,13 @@ export function FilterSelect({ label, value, onChange, options }: SelectProps) {
         ))}
       </select>
     </label>
+  );
+  return help ? (
+    <span className="ax-filterhelp">
+      {select}
+      <HelpTip float label={label} help={help} />
+    </span>
+  ) : (
+    select
   );
 }

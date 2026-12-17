@@ -27,7 +27,7 @@ export function Metric({ label, value, unit, note, help, tone = 'neutral', press
         {help ? <HelpTip float label={label} help={help} /> : null}
       </span>
       <strong className="ax-metric__value">
-        {value}
+        {typeof value === 'number' ? value.toLocaleString() : value}
         {unit ? <span className="ax-metric__unit"> {unit}</span> : null}
       </strong>
       {note ? <span className="ax-metric__note">{note}</span> : null}
