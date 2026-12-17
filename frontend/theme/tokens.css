@@ -72,7 +72,7 @@
   --captain-brand-magenta: #e100ff;
   --captain-brand-teal: #00c48c;
   --captain-brand-mist: #f3f6fa;
-  --captain-brand-login-bg: url("/brand/login-bg.jpg");
+  --captain-brand-login-bg: url("/brand/login-bg.png");
   --captain-brand-gradient: linear-gradient(
     135deg,
     var(--captain-brand-primary) 0%,
