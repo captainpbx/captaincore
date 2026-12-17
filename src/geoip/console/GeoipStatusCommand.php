@@ -49,7 +49,7 @@ final class GeoipStatusCommand extends Command
 
                 return Command::SUCCESS;
             }
-            $output->writeln('<comment>system-agent: ' . ($result->error ?? 'unavailable') . ' — falling back to filesystem</comment>');
+            $output->writeln('<comment>system-agent: ' . ($result->error ?? 'unavailable') . ', falling back to filesystem</comment>');
         }
 
         $this->renderStatus($output, $this->filesystemStatus());

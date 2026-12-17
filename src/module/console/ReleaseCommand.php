@@ -132,7 +132,7 @@ final class ReleaseCommand extends Command
         if (!$this->runGit(['git', '-C', $repo, 'push', 'origin', 'HEAD'], $output)) {
             return Command::FAILURE;
         }
-        $output->writeln('pushed origin master — catalog URLs are raw.githubusercontent.com/.../out/');
+        $output->writeln('pushed origin master. Catalog URLs are raw.githubusercontent.com/.../out/');
 
         return Command::SUCCESS;
     }

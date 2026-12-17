@@ -399,7 +399,7 @@ export function MediaAuthorStudio({
             ) : null}
           </div>
           {tracks!.length === 0 ? (
-            <p className="ax-media-studio__muted">No tracks yet — add one below, then Save.</p>
+            <p className="ax-media-studio__muted">No tracks yet. Add one below, then Save.</p>
           ) : (
             <ul className="ax-media-studio__tracks">
               {tracks!.map((t) => (

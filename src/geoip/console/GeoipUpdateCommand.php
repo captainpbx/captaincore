@@ -39,7 +39,7 @@ final class GeoipUpdateCommand extends Command
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
         if (!$this->agent->available()) {
-            $output->writeln('<error>system-agent socket is not available — start captain-system-agent, then retry.</error>');
+            $output->writeln('<error>system-agent socket is not available. Start captain-system-agent, then retry.</error>');
             $output->writeln('<comment>Offline: place .mmdb files in {CAPTAIN_DATADIR}/geoip/ (or CAPTAIN_GEOIP_DIR) and run captain geoip status.</comment>');
 
             return Command::FAILURE;

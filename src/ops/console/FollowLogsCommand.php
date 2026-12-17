@@ -32,7 +32,7 @@ final class FollowLogsCommand extends Command
     {
         $this
             ->addOption('source', 's', InputOption::VALUE_REQUIRED, $this->scope->sourcesHelp(), 'all')
-            ->addOption('service', null, InputOption::VALUE_REQUIRED, 'One service (' . $this->scope->servicesHelp() . ') — same as captain services logs')
+            ->addOption('service', null, InputOption::VALUE_REQUIRED, 'One service (' . $this->scope->servicesHelp() . '), same as captain services logs')
             ->addOption('lines', null, InputOption::VALUE_REQUIRED, 'History lines before follow', '100')
             ->addOption('since', null, InputOption::VALUE_REQUIRED, 'journalctl --since (e.g. 1h, 2026-08-31)', null)
             ->addOption('no-follow', null, InputOption::VALUE_NONE, 'Print recent lines and exit')

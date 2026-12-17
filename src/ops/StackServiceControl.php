@@ -194,7 +194,7 @@ final class StackServiceControl
             $err = 'systemctl exited ' . $code;
         }
         if (str_contains($err, 'password is required') || str_contains($err, 'a password is required')) {
-            $err .= ' — start captain-system-agent, or run: sudo php bin/captain services ' . $action . ' ' . $unit;
+            $err .= '. Start captain-system-agent, or run: sudo php bin/captain services ' . $action . ' ' . $unit;
         }
 
         return ['ok' => false, 'message' => '', 'error' => $err];

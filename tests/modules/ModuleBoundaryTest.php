@@ -45,7 +45,7 @@ final class ModuleBoundaryTest extends TestCase
                     self::assertSame(
                         $name,
                         strtolower($imported),
-                        $file . ' imported CaptainPbx\\Modules\\' . $imported . ' — talk to Captain Core interfaces, not sibling modules',
+                        $file . ' imported CaptainPbx\\Modules\\' . $imported . '. Talk to Captain Core interfaces, not sibling modules',
                     );
                 }
             }

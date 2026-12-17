@@ -156,7 +156,7 @@ final class ModuleCatalogTest extends TestCase
                 foreach (['id', 'label', 'category', 'order', 'path', 'permission'] as $menuKey) {
                     self::assertArrayHasKey($menuKey, $item, $file . ' menu item missing ' . $menuKey);
                 }
-                self::assertArrayNotHasKey('workspace', $item, $file . ' menu.workspace removed — use scope only');
+                self::assertArrayNotHasKey('workspace', $item, $file . ' menu.workspace removed. Use scope only');
             }
 
             $dir = basename(dirname($file));

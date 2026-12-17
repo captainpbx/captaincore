@@ -44,7 +44,7 @@ final class CaptainApplication extends Application
     public function getHelp(): string
     {
         return <<<'EOF'
-Captain — Captain Core control CLI for CaptainPBX (run as user captain; never as root).
+Captain: Captain Core control CLI for CaptainPBX (run as user captain; never as root).
 
 Modules
   captain list modules

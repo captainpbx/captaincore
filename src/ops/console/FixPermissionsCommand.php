@@ -13,7 +13,7 @@ use Symfony\Component\Console\Output\OutputInterface;
 
 #[AsCommand(
     name: 'captain:perms:fix',
-    description: 'chown/chmod CaptainPBX stack paths (captain, asterisk, www-data, mysql, redis) — also: captain chown',
+    description: 'chown/chmod CaptainPBX stack paths (captain, asterisk, www-data, mysql, redis). Also: captain chown',
 )]
 final class FixPermissionsCommand extends Command
 {
@@ -47,7 +47,7 @@ final class FixPermissionsCommand extends Command
             return Command::SUCCESS;
         }
         if (!$this->fixer->isRoot()) {
-            $output->writeln('<comment>Not root — using sudo -n. If that fails: sudo php bin/captain chown</comment>');
+            $output->writeln('<comment>Not root. Using sudo -n. If that fails: sudo php bin/captain chown</comment>');
         }
         $failed = 0;
         foreach ($jobs as $argv) {

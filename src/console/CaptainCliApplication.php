@@ -40,7 +40,7 @@ final class CaptainCliApplication extends Application
     public function getHelp(): string
     {
         return <<<'EOF'
-CaptainPBX CLI (Symfony Console) — run as user captain; do not run PHP as root.
+CaptainPBX CLI (Symfony Console). Run as user captain; do not run PHP as root.
 
 Friendly forms (recommended):
   captain modules list|install|upgrade|uninstall|enable|disable …
