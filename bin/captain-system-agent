@@ -3171,6 +3171,28 @@ def import_ssh_rsync(
     return files, ",".join(warnings)
 
 
+# Phone audio without a header. The converter cannot tell what it is, so the format is named for it.
+RAW_AUDIO = {
+    ".ulaw": ("mulaw", "8000"),
+    ".alaw": ("alaw", "8000"),
+    ".sln": ("s16le", "8000"),
+    ".sln16": ("s16le", "16000"),
+}
+
+
+def media_input_args(src: Path) -> list[str]:
+    raw = RAW_AUDIO.get(src.suffix.lower())
+    if raw is None:
+        return []
+    try:
+        with src.open("rb") as handle:
+            if handle.read(4) == b"RIFF":
+                return []
+    except OSError:
+        return []
+    return ["-f", raw[0], "-ar", raw[1], "-ac", "1"]
+
+
 def handle_media_convert(req: dict, req_id: str) -> dict:
     """Convert audio under /var/lib/captainpbx/tenants to mono PCM WAV via ffmpeg."""
     src = Path(str(req.get("src") or "").strip())
@@ -3234,6 +3256,7 @@ def handle_media_convert(req: dict, req_id: str) -> dict:
     argv = [
         str(ffmpeg),
         "-y",
+        *media_input_args(src),
         "-i",
         str(src),
         "-ac",
