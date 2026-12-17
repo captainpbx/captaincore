@@ -1,3 +1,5 @@
+import { useT } from '../i18n';
+
 type Props = {
   page: number;
   pageCount?: number;
@@ -6,6 +8,8 @@ type Props = {
   total?: number | null;
   perPage?: number;
   numeric?: boolean;
+  /** Keep the line with the row count when there is only one page. */
+  always?: boolean;
 };
 
 export function Pagination({
@@ -16,12 +20,14 @@ export function Pagination({
   total,
   perPage,
   numeric = true,
+  always = false,
 }: Props) {
+  const t = useT('captaincore');
   const knownTotal = typeof total === 'number' && total >= 0;
   const knownCount = typeof pageCount === 'number' && pageCount > 0 && knownTotal;
   const canPrev = page > 1;
   const canNext = knownCount ? page < pageCount : hasMore;
-  if (!canPrev && !canNext) {
+  if (!canPrev && !canNext && !always) {
     return null;
   }
   const showNumbers = numeric && knownCount && pageCount <= 500;
@@ -38,9 +44,9 @@ export function Pagination({
   const to = knownTotal && from !== null ? Math.min(total, page * size) : null;
   return (
     <>
-      <nav className="ax-pagination" aria-label="Pagination">
+      {canPrev || canNext ? <nav className="ax-pagination" aria-label="Pagination">
         <button type="button" className="ax-page-btn" disabled={!canPrev} onClick={() => onPage(page - 1)}>
-          Prev
+          {t('table.previous')}
         </button>
         {buttons.map((n) => (
           <button
@@ -54,15 +60,15 @@ export function Pagination({
           </button>
         ))}
         <button type="button" className="ax-page-btn" disabled={!canNext} onClick={() => onPage(page + 1)}>
-          Next
+          {t('table.next')}
         </button>
-      </nav>
+      </nav> : null}
       {from !== null && to !== null && knownTotal ? (
         <p className="ax-pagination-meta">
-          Showing {from}–{to} of {total}
+          {t('table.showing', { from: from.toLocaleString(), to: to.toLocaleString(), total: total.toLocaleString() })}
         </p>
       ) : (
-        <p className="ax-pagination-meta">Page {page}</p>
+        <p className="ax-pagination-meta">{t('table.page', { n: page })}</p>
       )}
     </>
   );

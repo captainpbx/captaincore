@@ -7,7 +7,7 @@
 }
 
 html {
-  font-size: var(--captain-root-font-size, 100%);
+  font-size: var(--captain-root-font-size);
 }
 
 html,
@@ -83,40 +83,7 @@ button {
   padding: 0.55rem 1.15rem;
   background: var(--captain-color-banner);
   color: var(--captain-color-text);
-  font-size: 0.92rem;
-}
-
-.top-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.75rem 1rem;
-  min-height: var(--captain-header-height);
-  padding: 0.45rem 1.15rem;
-  background: var(--captain-color-surface-raised);
-  border-bottom: 1px solid var(--captain-color-line);
-  box-shadow: var(--captain-shadow-sm);
-}
-
-.top-header-brand {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-}
-
-.top-header-brand .brand-logo-img {
-  width: 2.35rem;
-  height: 2.35rem;
-}
-
-.top-header-brand .brand-lockup .brand-logo-img {
-  width: auto;
-  height: clamp(2.35rem, 4.6vw, 3.55rem);
-  max-width: min(22rem, 46vw);
-}
-
-.top-header-brand .brand-name {
-  font-size: 1.12rem;
+  font-size: var(--captain-text-md);
 }
 
 .brand {
@@ -161,7 +128,7 @@ button {
 
 .brand-name {
   color: var(--captain-color-text);
-  font-size: 1.2rem;
+  font-size: var(--captain-text-xl);
   letter-spacing: -0.03em;
 }
 
@@ -195,8 +162,6 @@ button {
   gap: 0.35rem;
   color: var(--captain-color-muted);
   font-size: var(--captain-text-xs);
-  letter-spacing: 0.28em;
-  text-transform: uppercase;
   font-weight: 600;
 }
 
@@ -209,8 +174,7 @@ button {
 .brand-tagline {
   margin-top: 0.35rem;
   color: var(--captain-color-muted);
-  font-size: 0.75rem;
-  letter-spacing: 0.01em;
+  font-size: var(--captain-text-xs);
   max-width: 14rem;
 }
 
@@ -230,7 +194,7 @@ button {
   align-items: center;
   gap: 0.4rem;
   color: var(--captain-color-muted);
-  font-size: 0.85rem;
+  font-size: var(--captain-text-sm);
 }
 
 select {
@@ -259,9 +223,8 @@ select {
 }
 
 .tenant-switcher-label {
-  font-weight: 650;
-  letter-spacing: 0.02em;
-}
+  font-weight: 600;
+  }
 
 .session-slot .tenant-switcher select {
   min-width: 10rem;
@@ -296,10 +259,9 @@ select {
 }
 
 .header-clock-time {
-  font-size: 0.95rem;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-}
+  font-size: var(--captain-text-md);
+  font-weight: 600;
+  }
 
 .header-clock-meta {
   display: flex;
@@ -349,14 +311,9 @@ select {
 }
 
 .tenant-switcher-status {
-  font-size: 0.8rem;
+  font-size: var(--captain-text-xs);
   color: var(--captain-color-muted);
   white-space: nowrap;
-}
-
-.app-frame.is-switching-tenant .side-nav {
-  opacity: 0.72;
-  transition: opacity 0.15s ease;
 }
 
 .ax-panel .ax-page-actions {
@@ -458,7 +415,7 @@ select {
 
 .user-profile-head span {
   color: var(--captain-color-muted);
-  font-size: 0.82rem;
+  font-size: var(--captain-text-xs);
 }
 
 .user-profile-pref-help {
@@ -473,7 +430,7 @@ select {
   display: flex;
   flex-direction: column;
   gap: 0.35rem;
-  font-size: 0.82rem;
+  font-size: var(--captain-text-xs);
 }
 
 .user-profile-pref-head {
@@ -552,7 +509,7 @@ select {
   gap: 0.35rem;
   flex: 1;
   color: var(--captain-crumb-fg);
-  font-size: 0.86rem;
+  font-size: var(--captain-text-sm);
 }
 
 .breadcrumbs span + span::before {
@@ -587,93 +544,6 @@ select {
   background: var(--captain-color-bg);
 }
 
-.side-nav {
-  width: var(--captain-nav-width);
-  flex-shrink: 0;
-  padding: 0.85rem 0.75rem 1.5rem;
-  background: var(--captain-color-surface-raised);
-  border-right: 1px solid var(--captain-color-line);
-  overflow: auto;
-}
-
-.app-body[data-nav-side="right"] .side-nav {
-  border-right: 0;
-  border-left: 1px solid var(--captain-color-line);
-}
-
-.side-nav.is-collapsed {
-  width: 3.9rem;
-  padding-left: 0.4rem;
-  padding-right: 0.4rem;
-}
-
-.side-nav-brand {
-  margin: 0 0 0.85rem;
-  min-height: 2.4rem;
-}
-
-.side-nav.is-collapsed .brand-wordmark,
-.side-nav.is-collapsed .side-nav-acc span,
-.side-nav.is-collapsed .menu-item span {
-  display: none;
-}
-
-.side-nav-tools {
-  display: flex;
-  align-items: center;
-  gap: 0.35rem;
-  margin-bottom: 0.85rem;
-}
-
-.side-nav.is-collapsed .side-nav-tools {
-  justify-content: center;
-}
-
-.side-nav-collapse {
-  appearance: none;
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 2.1rem;
-  height: 2.1rem;
-  min-width: 2.1rem;
-  padding: 0;
-  font: inherit;
-  line-height: 1;
-  cursor: pointer;
-  color: var(--captain-color-muted);
-  background-color: var(--captain-color-chip);
-  background-image: none;
-  border: 1px solid var(--captain-color-line);
-  border-radius: var(--captain-radius-md);
-}
-
-.side-nav-collapse:hover {
-  color: var(--captain-color-accent);
-  background-color: color-mix(in srgb, var(--captain-brand-cyan) 12%, var(--captain-color-chip));
-  border-color: color-mix(in srgb, var(--captain-brand-cyan) 32%, var(--captain-color-line));
-}
-
-.side-nav.is-collapsed .side-nav-collapse {
-  margin-left: 0;
-}
-
-.side-nav-collapse-icon {
-  width: 1.15rem;
-  height: 1.15rem;
-}
-
-.top-header button:not(.ax-btn-primary):not(.ax-btn-danger):not(.user-profile-trigger) {
-  font: inherit;
-  cursor: pointer;
-  color: var(--captain-btn-secondary-fg);
-  background: var(--captain-btn-secondary-bg);
-  border: 1px solid var(--captain-btn-secondary-border);
-  border-radius: var(--captain-radius-pill);
-  padding: 0.3rem 0.7rem;
-}
-
 .header-sync-apply {
   display: flex;
   align-items: center;
@@ -681,117 +551,26 @@ select {
 
 .header-sync-apply__btn {
   white-space: nowrap;
-  font-weight: 700;
-  font-size: 0.82rem;
+  font-weight: 600;
+  font-size: var(--captain-text-xs);
   padding: 0.35rem 0.85rem;
 }
 
 .header-sync-apply.is-pending .header-sync-apply__btn {
-  box-shadow: 0 0 0 2px color-mix(in srgb, #dc2626 28%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--captain-color-danger) 28%, transparent);
   animation: header-sync-pulse 1.8s ease-out infinite;
 }
 
 @keyframes header-sync-pulse {
   0% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, #dc2626 45%, transparent);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--captain-color-danger) 45%, transparent);
   }
   70% {
-    box-shadow: 0 0 0 0.55rem color-mix(in srgb, #dc2626 0%, transparent);
+    box-shadow: 0 0 0 0.55rem color-mix(in srgb, var(--captain-color-danger) 0%, transparent);
   }
   100% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, #dc2626 0%, transparent);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--captain-color-danger) 0%, transparent);
   }
-}
-
-.side-nav-home {
-  list-style: none;
-  margin: 0 0 0.55rem;
-  padding: 0;
-}
-
-.side-nav-home li {
-  margin: 0;
-}
-
-.side-nav-group {
-  margin-bottom: 0.35rem;
-}
-
-.side-nav-group h2 {
-  display: block;
-  margin: 0;
-  padding: 0;
-  font-size: var(--captain-text-xs);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--captain-menu-muted);
-}
-
-.side-nav-acc {
-  appearance: none;
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  text-align: left;
-  font: inherit;
-  font-size: inherit;
-  letter-spacing: inherit;
-  text-transform: inherit;
-  cursor: pointer;
-  color: inherit;
-  background: transparent;
-  border: 0;
-  border-radius: var(--captain-radius-md);
-  padding: 0.4rem 0.45rem;
-}
-
-.side-nav-group.is-open .side-nav-acc {
-  color: var(--captain-color-text);
-}
-
-.side-nav-group ul,
-.side-nav-sub {
-  list-style: none;
-  margin: 0.05rem 0 0.5rem 0.7rem;
-  padding: 0.12rem 0 0.12rem 0.55rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
-  border-left: 1px solid color-mix(in srgb, var(--captain-color-line) 88%, var(--captain-color-muted));
-}
-
-.side-nav-group ul .menu-item,
-.side-nav-sub .menu-item {
-  padding: 0.38rem 0.5rem 0.38rem 0.45rem;
-  font-size: 0.92em;
-  color: var(--captain-menu-muted, var(--captain-color-muted));
-}
-
-.side-nav-group ul .menu-item:hover,
-.side-nav-sub .menu-item:hover,
-.side-nav-group ul .menu-item.is-active,
-.side-nav-sub .menu-item.is-active {
-  color: var(--captain-menu-fg);
-}
-
-.side-nav.is-collapsed .side-nav-group ul,
-.side-nav.is-collapsed .side-nav-sub {
-  margin-left: 0;
-  padding-left: 0;
-  border-left: 0;
-}
-
-.side-nav.is-collapsed .side-nav-group ul .menu-item,
-.side-nav.is-collapsed .side-nav-sub .menu-item {
-  padding: 0.48rem 0.55rem;
-  font-size: inherit;
-}
-
-.side-nav-icon {
-  width: 1.15rem;
-  height: 1.15rem;
-  flex-shrink: 0;
 }
 
 .menu-item {
@@ -828,6 +607,11 @@ select {
   border: 1px solid var(--captain-btn-secondary-border);
   border-radius: var(--captain-btn-radius);
   padding: 0 0.8rem;
+}
+
+/* Only a button without a class gets the control height. A two-line button in a
+   scrolling column would shrink to it and its text would overlap the next one. */
+:where(.shell button:not([class]), .app-main button:not([class])) {
   min-height: var(--captain-control-height);
 }
 
@@ -860,9 +644,7 @@ select {
   border: 1px solid var(--captain-btn-secondary-border);
 }
 
-.app-main input,
-.app-main select,
-.app-main textarea {
+:where(.app-main input, .app-main select, .app-main textarea) {
   font: inherit;
   color: var(--captain-input-fg);
   background: var(--captain-input-bg);
@@ -944,15 +726,14 @@ select {
   margin: 0;
   text-align: center;
   color: var(--captain-color-muted);
-  font-size: 0.82rem;
-  letter-spacing: 0.02em;
-}
+  font-size: var(--captain-text-xs);
+  }
 
 .app-footer-legal {
   margin: 0.2rem 0 0;
   text-align: center;
   color: var(--captain-color-muted);
-  font-size: 0.75rem;
+  font-size: var(--captain-text-xs);
 }
 
 .app-footer-legal a {
@@ -979,12 +760,7 @@ select {
     flex-direction: column;
   }
 
-  .side-nav {
-    width: 100%;
-    border-left: 0;
-    border-right: 0;
-    border-bottom: 1px solid var(--captain-color-line);
-  }
+  
 }
 
 .shell {
@@ -994,9 +770,7 @@ select {
 }
 
 .eyebrow {
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  font-size: 0.75rem;
+  font-size: var(--captain-text-xs);
   color: var(--captain-color-accent);
   margin: 0 0 0.75rem;
 }
@@ -1008,9 +782,7 @@ h1 {
 }
 
 h2 {
-  font-size: 0.85rem;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+  font-size: var(--captain-text-sm);
   color: var(--captain-color-muted);
   margin: 2rem 0 0.75rem;
 }
@@ -1023,7 +795,7 @@ h2 {
   border-radius: var(--captain-radius-pill);
   background: var(--captain-color-surface);
   color: var(--captain-color-muted);
-  font-size: 0.9rem;
+  font-size: var(--captain-text-sm);
 }
 
 .lede {
@@ -1046,7 +818,7 @@ h2 {
   border: 1px solid var(--captain-color-line);
   border-radius: var(--captain-radius-pill);
   padding: 0.35rem 0.75rem;
-  font-size: 0.9rem;
+  font-size: var(--captain-text-sm);
 }
 
 .next {
@@ -1059,7 +831,7 @@ h2 {
 .docs {
   margin-top: 2.5rem;
   color: var(--captain-color-muted);
-  font-size: 0.95rem;
+  font-size: var(--captain-text-md);
 }
 
 code {
@@ -1089,7 +861,7 @@ code {
   padding: 0 0.25rem;
   border-radius: var(--captain-radius-pill);
   background: var(--captain-color-danger);
-  color: #fff;
+  color: var(--captain-color-on-accent);
   font-size: var(--captain-text-xs);
   line-height: 1.1rem;
 }
@@ -1120,7 +892,7 @@ code {
 .notify-empty {
   color: var(--captain-color-muted);
   margin: 0.5rem 0;
-  font-size: 0.9rem;
+  font-size: var(--captain-text-sm);
 }
 
 .notify-list {
@@ -1139,7 +911,6 @@ code {
   padding: 0.55rem 0.6rem;
   border-radius: var(--captain-radius-md);
   background: var(--captain-color-bg);
-  border-left: 3px solid var(--captain-color-line);
 }
 
 .notify-item.is-unread {
@@ -1156,12 +927,12 @@ code {
 
 .notify-title {
   font-weight: 600;
-  font-size: 0.92rem;
+  font-size: var(--captain-text-md);
 }
 
 .notify-body {
   color: var(--captain-color-muted);
-  font-size: 0.85rem;
+  font-size: var(--captain-text-sm);
   line-height: 1.4;
 }
 
@@ -1171,17 +942,9 @@ code {
 }
 
 .notify-actions button {
-  font-size: 0.8rem;
+  font-size: var(--captain-text-xs);
   padding: 0.2rem 0.5rem;
 }
 
 /* Kit wins over legacy .app-main button[type="button"]. Modal Close is styled
    in ui.css with secondary tokens — never --captain-color-on-accent (white in light). */
-.app-main button.ax-help[type="button"],
-.app-main .ax-help {
-  width: 1.15rem;
-  min-width: 1.15rem;
-  height: 1.15rem;
-  padding: 0;
-  border-radius: 50%;
-}

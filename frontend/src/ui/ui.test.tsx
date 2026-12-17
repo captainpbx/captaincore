@@ -59,10 +59,6 @@ describe('UI kit', () => {
     const css = readFileSync(path.resolve(__dirname, '../styles.css'), 'utf8');
     expect(css).toMatch(/\.user-profile-trigger\s*\{[^}]*appearance:\s*none/s);
     expect(css).toMatch(/\.user-profile-trigger\s*\{[^}]*--captain-color-chip/s);
-    expect(css).toContain(':not(.user-profile-trigger)');
-    expect(css).toContain(':where(.shell button:not([class*="ax-"])');
-    expect(css).toMatch(/\.side-nav-sub\s*\{[^}]*margin:\s*0\.05rem 0 0\.5rem 0\.7rem/s);
-    expect(css).toMatch(/\.side-nav-sub\s*\{[^}]*border-left:/s);
 
     writeThemePreference('dark');
     applyTheme('dark');

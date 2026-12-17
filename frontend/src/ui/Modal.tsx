@@ -1,5 +1,7 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { useId, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { Dialog } from '@base-ui/react/dialog';
 import { ModalFooterContext } from './viewOnly';
+import { overlayHost } from './shell';
 
 type Props = {
   title: string;
@@ -12,6 +14,14 @@ type Props = {
   children: ReactNode;
 };
 
+/** The first field of a form. A page that already focused one keeps it. */
+export function firstField(popup: HTMLElement | null): HTMLElement | boolean {
+  if (!popup || popup.contains(document.activeElement)) {
+    return false;
+  }
+  return popup.querySelector<HTMLElement>('input:not([type="hidden"]):not([type="checkbox"]):not([disabled]), select:not([disabled]), textarea:not([disabled])') ?? popup;
+}
+
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
@@ -20,15 +30,7 @@ export function Modal({ title, eyebrow, hint, size = 'md', resizable = false, on
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const [box, setBox] = useState<{ width: number; height: number } | null>(null);
 
-  useEffect(() => {
-    function onKey(e: KeyboardEvent): void {
-      if (e.key === 'Escape') {
-        onClose();
-      }
-    }
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  const titleId = useId();
 
   function onResizePointerDown(event: ReactPointerEvent<HTMLSpanElement>): void {
     if (event.button !== 0) {
@@ -66,19 +68,20 @@ export function Modal({ title, eyebrow, hint, size = 'md', resizable = false, on
   const resizeClass = resizable ? ' is-resizable' : '';
 
   return (
-    <div className="ax-modal-backdrop" role="presentation">
-      <div
-        ref={dialogRef}
-        className={`ax-modal${sizeClass}${resizeClass}`}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="ax-modal-title"
-        style={box ? { width: box.width, height: box.height, maxWidth: 'none', maxHeight: 'none' } : undefined}
-      >
+    <Dialog.Root open modal="trap-focus" disablePointerDismissal onOpenChange={(open) => (open ? undefined : onClose())}>
+      <Dialog.Portal container={overlayHost()}>
+        <Dialog.Backdrop className="ax-modal-backdrop" forceRender />
+        <Dialog.Popup
+          ref={dialogRef}
+          className={`ax-modal${sizeClass}${resizeClass}`}
+          aria-labelledby={titleId}
+          initialFocus={() => firstField(dialogRef.current)}
+          style={box ? { width: box.width, height: box.height, maxWidth: 'none', maxHeight: 'none' } : undefined}
+        >
         <header className="ax-modal-head">
           <div>
             {eyebrow ? <p className="ax-modal-eyebrow">{eyebrow}</p> : null}
-            <strong id="ax-modal-title">{title}</strong>
+            <strong id={titleId}>{title}</strong>
             {hint ? <p>{hint}</p> : null}
           </div>
           <button type="button" className="ax-btn ax-btn-secondary ax-modal-close" onClick={onClose} aria-label="Close">
@@ -102,7 +105,8 @@ export function Modal({ title, eyebrow, hint, size = 'md', resizable = false, on
             onPointerDown={onResizePointerDown}
           />
         ) : null}
-      </div>
-    </div>
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }

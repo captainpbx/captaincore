@@ -94,6 +94,7 @@
   --captain-color-accent-fill: color-mix(in srgb, var(--captain-brand-cyan) 13%, var(--captain-brand-navy));
   --captain-color-on-accent: #ffffff;
   --captain-color-chip: var(--captain-color-surface-raised);
+  --captain-color-sunken: color-mix(in srgb, var(--captain-brand-navy) 88%, #fff);
   --captain-color-line: color-mix(in srgb, var(--captain-brand-navy) 85%, #fff);
   --captain-color-line-strong: color-mix(in srgb, var(--captain-brand-navy) 72%, #fff);
   --captain-color-border: var(--captain-color-line);
@@ -102,6 +103,7 @@
   --captain-head-bar: var(--captain-color-accent);
   --captain-color-danger: #ff5d7a;
   --captain-color-danger-text: #ff8ba0;
+  --captain-color-danger-solid: #c8204a;
   --captain-color-danger-fill: color-mix(in srgb, var(--captain-color-danger) 14%, transparent);
   --captain-color-warning: #ffb020;
   --captain-color-warning-text: #ffc65c;
@@ -113,6 +115,7 @@
   --captain-shadow-sm: none;
   --captain-series-1: var(--captain-brand-cyan);
   --captain-series-2: color-mix(in srgb, var(--captain-brand-cyan) 35%, var(--captain-brand-navy));
+  --captain-series-3: color-mix(in srgb, var(--captain-brand-purple) 80%, #fff);
 
   --captain-btn-bg: var(--captain-brand-primary);
   --captain-btn-fg: #ffffff;
@@ -171,6 +174,7 @@
   --captain-color-accent-fill: color-mix(in srgb, var(--captain-brand-primary) 10%, #fff);
   --captain-color-on-accent: #ffffff;
   --captain-color-chip: color-mix(in srgb, var(--captain-brand-navy) 4%, #fff);
+  --captain-color-sunken: color-mix(in srgb, var(--captain-brand-navy) 5%, #fff);
   --captain-color-line: color-mix(in srgb, var(--captain-brand-navy) 12%, #fff);
   --captain-color-line-strong: color-mix(in srgb, var(--captain-brand-navy) 24%, #fff);
   --captain-color-border: var(--captain-color-line);
@@ -190,6 +194,7 @@
   --captain-shadow-sm: none;
   --captain-series-1: var(--captain-brand-primary);
   --captain-series-2: color-mix(in srgb, var(--captain-brand-primary) 30%, #fff);
+  --captain-series-3: color-mix(in srgb, var(--captain-brand-teal) 75%, var(--captain-brand-navy));
   --captain-input-bg: #ffffff;
   --captain-dropdown-bg: #ffffff;
   --captain-row-alt: #ffffff;

@@ -6,18 +6,24 @@ type Props = {
   lede?: ReactNode;
   meta?: ReactNode;
   actions?: ReactNode;
+  back?: { label: string; onClick: () => void };
   children: ReactNode;
   className?: string;
   /** First-load fetch: keep the title, replace the body with a spinner. */
   loading?: boolean;
 };
 
-export function Page({ title, lede, meta, actions, children, className, loading = false }: Props) {
+export function Page({ title, lede, meta, actions, back, children, className, loading = false }: Props) {
   const extra = className ? ` ${className}` : '';
   return (
     <section className={`ax-page${extra}`} aria-labelledby="ax-page-title">
       <header className="ax-page-head">
         <div>
+          {back ? (
+            <button type="button" className="ax-page-back ax-view-ok" onClick={back.onClick}>
+              {back.label}
+            </button>
+          ) : null}
           <h1 id="ax-page-title">{title}</h1>
           {lede ? <p className="ax-page-lede">{lede}</p> : null}
         </div>

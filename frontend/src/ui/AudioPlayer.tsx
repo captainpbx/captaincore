@@ -131,7 +131,7 @@ export function AudioPlayer({
   const extra = className ? ` ${className}` : '';
 
   return (
-    <div className={`ax-audio${playing ? ' is-playing' : ''}${err ? ' is-error' : ''}${extra}`}>
+    <div className={`ax-audio${playing ? ' is-playing' : ''}${!playing && progress === 0 ? ' is-idle' : ''}${err ? ' is-error' : ''}${extra}`}>
       <audio
         ref={audioRef}
         preload="none"
@@ -183,8 +183,8 @@ export function AudioPlayer({
           onChange={(e) => onSeek(Number(e.target.value))}
         />
         <div className="ax-audio__times">
-          <span>{fmt(currentMs)}</span>
-          <span>{fmt(durationMs)}</span>
+          {playing || currentMs > 0 ? <span>{fmt(currentMs)}</span> : null}
+          {durationMs > 0 ? <span>{fmt(durationMs)}</span> : null}
         </div>
       </div>
       {err ? <span className="ax-audio__err">Unavailable</span> : null}

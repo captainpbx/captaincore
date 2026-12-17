@@ -3,6 +3,14 @@
  * Do not copy these components into module trees. Re-brand via `--captain-*` tokens.
  */
 export { Page, usePageLoading } from './Page';
+export { Metric } from './Metric';
+export { Chart, Legend, Split, Ranking, ReportCard, ReportFrame, type ChartSeries, type ChartTone, type Share } from './charts';
+export { RangeBar } from './RangeBar';
+export { FilterBar, FilterSelect, SearchBox, type FilterChip } from './FilterBar';
+export { DataTable, type DataColumn, type SortState } from './DataTable';
+export { Drawer } from './Drawer';
+export { FormSection, RecordForm } from './FormSection';
+export { SaveBar } from './SaveBar';
 export { AppHeader, AppLayout, SideNav, overlayHost, OVERLAY_HOST_ID, type SideNavGroup, type SideNavItem } from './shell';
 export { Button, type ButtonVariant } from './Button';
 export { ViewOnlyProvider, useViewOnly } from './viewOnly';
