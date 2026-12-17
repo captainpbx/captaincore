@@ -10,6 +10,7 @@ use CaptainPbx\CaptainCore\Database\TableKind;
 use CaptainPbx\CaptainCore\Mail\NullMailer;
 use CaptainPbx\CaptainCore\Notification\NotificationCenter;
 use CaptainPbx\CaptainCore\Notification\NotificationSeverity;
+use CaptainPbx\CaptainCore\Security\Identity;
 use CaptainPbx\Tests\Database\Support\Harness;
 use CaptainPbx\Tests\Database\Support\RecordingAuditHook;
 use PHPUnit\Framework\TestCase;
@@ -148,7 +149,7 @@ final class NotificationCenterTest extends TestCase
         self::assertSame(['Acme trunk', 'Disk high'], $titles);
     }
 
-    public function testDismissAllKeepsWhatOrganizationStaffDoNotOwn(): void
+    public function testStaffSeeAndClearOnlyTheirOwnOrganization(): void
     {
         $harness = Harness::sqlite(false);
         $harness->schema->create('captaincore_notifications', TableKind::SYSTEM, function (Blueprint $table): void {
@@ -176,12 +177,29 @@ final class NotificationCenterTest extends TestCase
         $center->publish(title: 'Mine', body: 'x', recipientUserId: 'staff');
         $center->publish(title: 'Private', body: 'x', recipientUserId: 'other');
 
-        self::assertSame(2, $center->dismissAll('staff', $acme, false));
-        $left = array_column($center->listForUser('staff', 20), 'title');
-        sort($left);
-        self::assertSame(['Globex', 'Platform'], $left);
+        $titles = static function (Identity $who, ?string $tenantId) use ($center): array {
+            $out = array_column($center->listForIdentity($who, $tenantId, 20), 'title');
+            sort($out);
 
-        self::assertSame(2, $center->dismissAll('admin', null, true));
+            return $out;
+        };
+        $staff = new Identity('staff', 'staff', null, false, []);
+        $admin = new Identity('admin', 'admin', null, true, []);
+
+        self::assertSame(['Acme', 'Mine'], $titles($staff, $acme));
+        self::assertSame(['Mine'], $titles($staff, null));
+        self::assertSame(['Acme', 'Globex', 'Platform'], $titles($admin, null));
+
+        $ids = array_column($center->listForUser('other', 20), 'id', 'title');
+        self::assertNotNull($center->findForIdentity($staff, $acme, (string) $ids['Acme']));
+        self::assertNull($center->findForIdentity($staff, $acme, (string) $ids['Globex']));
+        self::assertNull($center->findForIdentity($staff, $acme, (string) $ids['Platform']));
+        self::assertNull($center->findForIdentity($admin, null, (string) $ids['Private']));
+
+        self::assertSame(2, $center->dismissAll($staff, $acme));
+        self::assertSame([], $titles($staff, $acme));
+        self::assertSame(['Globex', 'Platform'], $titles($admin, null));
+        self::assertSame(2, $center->dismissAll($admin, null));
         self::assertSame(['Private'], array_column($center->listForUser('other', 20), 'title'));
     }
 

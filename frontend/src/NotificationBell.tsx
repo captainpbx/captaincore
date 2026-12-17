@@ -53,8 +53,6 @@ export function NotificationBell({ onGo }: { onGo?: (path: string) => void }) {
       const res = await api('POST', id ? `/api/v1/captaincore/notifications/${id}/dismiss` : '/api/v1/captaincore/notifications/dismiss-all');
       if (!res.ok) {
         toast.error(t('notify.resolve_failed'));
-      } else if (!id && typeof res.data.remaining === 'number' && res.data.remaining > 0) {
-        toast.success(t('notify.resolved_rest', { count: res.data.remaining }));
       }
     } finally {
       setBusy(false);

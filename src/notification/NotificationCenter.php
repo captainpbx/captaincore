@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace CaptainPbx\CaptainCore\Notification;
 
+use CaptainPbx\CaptainCore\Security\Identity;
+
 /**
  * In-app notification / alert center (Captain Core common).
  * Modules call publish(); users read via API / NotificationBell UI.
@@ -161,25 +163,78 @@ final class NotificationCenter
     }
 
     /**
-     * Clears every open notification the person sees. Shared ones are gone for everyone, so an
-     * organization's staff clear only their own organization's, never platform ones.
+     * Open notifications this person may see. Platform admins see shared ones and their own. Everyone
+     * else sees their own and those of the organization they are working in.
+     *
+     * @return list<array<string, mixed>>
      */
-    public function dismissAll(string $userId, ?string $tenantId, bool $platformAdmin): int
+    public function listForIdentity(Identity $identity, ?string $tenantId, int $limit = 50, bool $unreadOnly = false): array
+    {
+        if ($identity->isPlatformAdmin) {
+            return $this->listForUser($identity->id, $limit, $unreadOnly);
+        }
+        $limit = max(1, min(200, $limit));
+        $table = $this->records->system(self::TABLE);
+        $rows = $table->filter([['recipient_user_id', '=', $identity->id]], 'created_at', 'DESC', $limit * 4);
+        if ($tenantId !== null && $tenantId !== '') {
+            $rows = [...$rows, ...$table->filter([['subject_tenant_id', '=', $tenantId]], 'created_at', 'DESC', $limit * 4)];
+        }
+        $out = [];
+        foreach ($rows as $row) {
+            if (!empty($row['dismissed_at']) || ($unreadOnly && !empty($row['read_at']))) {
+                continue;
+            }
+            if ($this->visibleTo($row, $identity, $tenantId)) {
+                $out[(string) $row['id']] = $this->withAction($row);
+            }
+        }
+        usort($out, static fn (array $a, array $b): int => [$b['created_at'] ?? '', $b['id']] <=> [$a['created_at'] ?? '', $a['id']]);
+
+        return array_slice($out, 0, $limit);
+    }
+
+    /** @return array<string, mixed>|null the notification, or null when this person may not see it */
+    public function findForIdentity(Identity $identity, ?string $tenantId, string $id): ?array
+    {
+        $row = $this->records->system(self::TABLE)->find($id);
+
+        return $row !== null && $this->visibleTo($row, $identity, $tenantId) ? $row : null;
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    public function recentAlertsForIdentity(Identity $identity, ?string $tenantId, int $limit = 8): array
+    {
+        return $this->recentFrom($this->listForIdentity($identity, $tenantId, $limit * 2), $limit);
+    }
+
+    /** Clears every open notification this person may see. A shared one is then gone for everyone who saw it. */
+    public function dismissAll(Identity $identity, ?string $tenantId): int
     {
         $n = 0;
-        do {
-            $before = $n;
-            foreach ($this->listForUser($userId, 200) as $row) {
-                $own = ($row['recipient_user_id'] ?? null) === $userId
-                    || ($tenantId !== null && $tenantId !== '' && ($row['subject_tenant_id'] ?? null) === $tenantId);
-                if ($platformAdmin || $own) {
-                    $this->dismiss((string) $row['id']);
-                    ++$n;
-                }
+        while (($rows = $this->listForIdentity($identity, $tenantId, 200)) !== []) {
+            foreach ($rows as $row) {
+                $this->dismiss((string) $row['id']);
+                ++$n;
             }
-        } while ($n > $before);
+        }
 
         return $n;
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     */
+    private function visibleTo(array $row, Identity $identity, ?string $tenantId): bool
+    {
+        $recipient = $row['recipient_user_id'] ?? null;
+        if ($recipient !== null) {
+            return $recipient === $identity->id;
+        }
+
+        return $identity->isPlatformAdmin
+            || ($tenantId !== null && $tenantId !== '' && ($row['subject_tenant_id'] ?? null) === $tenantId);
     }
 
     /** Clear open notifications that share a dedupe key (e.g. when AMI recovers). */

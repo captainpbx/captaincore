@@ -14,7 +14,7 @@ it('clears every notification with one button', async () => {
     if (method === 'POST') {
       items = [];
     }
-    return { ok: true, status: 200, data: { notifications: items, unread: items.length, remaining: 0 } } as never;
+    return { ok: true, status: 200, data: { notifications: items, unread: items.length } } as never;
   });
   render(
     <ToastProvider>

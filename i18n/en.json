@@ -177,6 +177,5 @@
   "notify.mark_read": "Mark read",
   "notify.resolve": "Resolve",
   "notify.resolve_all": "Resolve all",
-  "notify.resolve_failed": "Could not resolve. Try again.",
-  "notify.resolved_rest": "{{count}} left. Only a platform administrator can clear those for everyone."
+  "notify.resolve_failed": "Could not resolve. Try again."
 }
