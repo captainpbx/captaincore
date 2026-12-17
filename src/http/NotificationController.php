@@ -7,6 +7,7 @@ namespace CaptainPbx\CaptainCore\Http;
 use CaptainPbx\CaptainCore\Notification\NotificationCenter;
 use CaptainPbx\CaptainCore\Security\AuthSession;
 use CaptainPbx\CaptainCore\Security\CsrfTokenManager;
+use CaptainPbx\CaptainCore\Tenancy\CurrentTenant;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\Routing\Attribute\Route;
@@ -17,6 +18,7 @@ final class NotificationController
         private readonly NotificationCenter $notifications,
         private readonly AuthSession $session,
         private readonly CsrfTokenManager $csrf,
+        private readonly CurrentTenant $current,
     ) {
     }
 
@@ -41,6 +43,19 @@ final class NotificationController
         return new JsonResponse([
             'unread' => $this->notifications->unreadCount($identity->id),
         ]);
+    }
+
+    #[Route('/api/v1/captaincore/notifications/dismiss-all', name: 'captaincore_notifications_dismiss_all', methods: ['POST'])]
+    public function dismissAll(): JsonResponse
+    {
+        $identity = $this->session->requireIdentity();
+        $count = $this->notifications->dismissAll(
+            $identity->id,
+            $this->current->context()->tenantIdOrNull(),
+            $identity->isPlatformAdmin,
+        );
+
+        return new JsonResponse(['ok' => true, 'dismissed' => $count, 'remaining' => count($this->notifications->listForUser($identity->id, 200)), 'csrf' => $this->csrf->token()]);
     }
 
     #[Route('/api/v1/captaincore/notifications/{id}/read', name: 'captaincore_notifications_read', methods: ['POST'])]

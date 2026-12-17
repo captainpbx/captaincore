@@ -166,5 +166,17 @@
   "about.open": "About {{name}}",
   "about.powered_by": "Powered by",
   "about.source": "Source code",
-  "about.license": "License (AGPL-3.0)"
+  "about.license": "License (AGPL-3.0)",
+  "notify.bell": "Notifications",
+  "notify.bell_unread": "Notifications, {{count}} unread",
+  "notify.title": "Notification center",
+  "notify.close": "Close",
+  "notify.empty": "No alerts right now.",
+  "notify.open": "Open",
+  "notify.alert": "Alert",
+  "notify.mark_read": "Mark read",
+  "notify.resolve": "Resolve",
+  "notify.resolve_all": "Resolve all",
+  "notify.resolve_failed": "Could not resolve. Try again.",
+  "notify.resolved_rest": "{{count}} left. Only a platform administrator can clear those for everyone."
 }

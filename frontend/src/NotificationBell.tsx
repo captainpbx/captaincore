@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api } from '@captaincore/api';
+import { api, NOTIFICATIONS_CHANGED } from '@captaincore/api';
+import { useT } from '@captaincore/i18n';
+import { Button, useToast } from '@captaincore/ui';
 
 type NotificationRow = {
   id: string;
@@ -13,7 +15,10 @@ type NotificationRow = {
 };
 
 export function NotificationBell({ onGo }: { onGo?: (path: string) => void }) {
+  const t = useT('captaincore');
+  const toast = useToast();
   const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [unread, setUnread] = useState(0);
   const [items, setItems] = useState<NotificationRow[]>([]);
 
@@ -28,8 +33,13 @@ export function NotificationBell({ onGo }: { onGo?: (path: string) => void }) {
 
   useEffect(() => {
     void refresh();
-    const t = window.setInterval(() => void refresh(), 30000);
-    return () => window.clearInterval(t);
+    const timer = window.setInterval(() => void refresh(), 30000);
+    const onChange = (): void => void refresh();
+    window.addEventListener(NOTIFICATIONS_CHANGED, onChange);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener(NOTIFICATIONS_CHANGED, onChange);
+    };
   }, [refresh]);
 
   async function markRead(id: string): Promise<void> {
@@ -37,9 +47,19 @@ export function NotificationBell({ onGo }: { onGo?: (path: string) => void }) {
     void refresh();
   }
 
-  async function dismiss(id: string): Promise<void> {
-    await api('POST', `/api/v1/captaincore/notifications/${id}/dismiss`);
-    void refresh();
+  async function resolve(id?: string): Promise<void> {
+    setBusy(true);
+    try {
+      const res = await api('POST', id ? `/api/v1/captaincore/notifications/${id}/dismiss` : '/api/v1/captaincore/notifications/dismiss-all');
+      if (!res.ok) {
+        toast.error(t('notify.resolve_failed'));
+      } else if (!id && typeof res.data.remaining === 'number' && res.data.remaining > 0) {
+        toast.success(t('notify.resolved_rest', { count: res.data.remaining }));
+      }
+    } finally {
+      setBusy(false);
+      window.dispatchEvent(new Event(NOTIFICATIONS_CHANGED));
+    }
   }
 
   function openHref(href: string): void {
@@ -56,7 +76,7 @@ export function NotificationBell({ onGo }: { onGo?: (path: string) => void }) {
       <button
         type="button"
         className="notify-bell-trigger ax-icon-btn ax-view-ok"
-        aria-label={unread > 0 ? `Notifications, ${unread} unread` : 'Notifications'}
+        aria-label={unread > 0 ? t('notify.bell_unread', { count: unread }) : t('notify.bell')}
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
       >
@@ -67,40 +87,47 @@ export function NotificationBell({ onGo }: { onGo?: (path: string) => void }) {
         {unread > 0 ? <span className="notify-badge">{unread > 99 ? '99+' : unread}</span> : null}
       </button>
       {open ? (
-        <div className="notify-panel" role="dialog" aria-label="Notification center">
+        <div className="notify-panel" role="dialog" aria-label={t('notify.title')}>
           <div className="notify-panel-head">
-            <strong>Notification center</strong>
-            <button type="button" onClick={() => setOpen(false)}>
-              Close
-            </button>
+            <strong>{t('notify.title')}</strong>
+            <div className="ax-row-actions">
+              {items.length > 0 ? (
+                <Button type="button" variant="ghost" busy={busy} onClick={() => void resolve()}>
+                  {t('notify.resolve_all')}
+                </Button>
+              ) : null}
+              <Button type="button" variant="ghost" viewOk onClick={() => setOpen(false)}>
+                {t('notify.close')}
+              </Button>
+            </div>
           </div>
           {items.length === 0 ? (
-            <p className="notify-empty">No alerts right now.</p>
+            <p className="notify-empty">{t('notify.empty')}</p>
           ) : (
             <ul className="notify-list">
               {items.map((n) => {
                 const href = typeof n.href === 'string' && n.href.startsWith('/') ? n.href : '';
-                const action = typeof n.action === 'string' && n.action.trim() !== '' ? n.action : 'Open';
+                const action = typeof n.action === 'string' && n.action.trim() !== '' ? n.action : t('notify.open');
                 return (
                   <li key={n.id} className={`notify-item severity-${n.severity ?? 'info'}${n.read_at ? '' : ' is-unread'}`}>
                     <div>
-                      <div className="notify-title">{n.title ?? 'Alert'}</div>
+                      <div className="notify-title">{n.title ?? t('notify.alert')}</div>
                       <div className="notify-body">{n.body ?? ''}</div>
                     </div>
                     <div className="notify-actions">
                       {href ? (
-                        <button type="button" onClick={() => openHref(href)}>
+                        <Button type="button" variant="ghost" viewOk onClick={() => openHref(href)}>
                           {action}
-                        </button>
+                        </Button>
                       ) : null}
                       {!n.read_at ? (
-                        <button type="button" onClick={() => void markRead(n.id)}>
-                          Mark read
-                        </button>
+                        <Button type="button" variant="ghost" onClick={() => void markRead(n.id)}>
+                          {t('notify.mark_read')}
+                        </Button>
                       ) : null}
-                      <button type="button" onClick={() => void dismiss(n.id)}>
-                        Dismiss
-                      </button>
+                      <Button type="button" variant="ghost" disabled={busy} onClick={() => void resolve(n.id)}>
+                        {t('notify.resolve')}
+                      </Button>
                     </div>
                   </li>
                 );

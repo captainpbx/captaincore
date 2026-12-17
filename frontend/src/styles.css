@@ -898,6 +898,16 @@ code {
   margin-bottom: 0.5rem;
 }
 
+@media (max-width: 800px) {
+  .notify-panel {
+    position: fixed;
+    top: calc(var(--captain-header-height, 3.5rem) + 0.25rem);
+    left: var(--captain-space-3);
+    right: var(--captain-space-3);
+    width: auto;
+  }
+}
+
 .notify-empty {
   color: var(--captain-color-muted);
   margin: 0.5rem 0;

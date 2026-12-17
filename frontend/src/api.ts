@@ -52,6 +52,8 @@ export type NavCategory = {
 };
 
 export const SESSION_SURFACE_HEADER = 'X-Captain-Surface';
+/** Sent after an alert is resolved, so the bell and the Watch board agree at once. */
+export const NOTIFICATIONS_CHANGED = 'captain:notifications:changed';
 export const SESSION_LOST_EVENT = 'captain:session-lost';
 export type SessionSurface = 'admin' | 'portal';
 

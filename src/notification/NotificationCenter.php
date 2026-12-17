@@ -160,6 +160,28 @@ final class NotificationCenter
         ]);
     }
 
+    /**
+     * Clears every open notification the person sees. Shared ones are gone for everyone, so an
+     * organization's staff clear only their own organization's, never platform ones.
+     */
+    public function dismissAll(string $userId, ?string $tenantId, bool $platformAdmin): int
+    {
+        $n = 0;
+        do {
+            $before = $n;
+            foreach ($this->listForUser($userId, 200) as $row) {
+                $own = ($row['recipient_user_id'] ?? null) === $userId
+                    || ($tenantId !== null && $tenantId !== '' && ($row['subject_tenant_id'] ?? null) === $tenantId);
+                if ($platformAdmin || $own) {
+                    $this->dismiss((string) $row['id']);
+                    ++$n;
+                }
+            }
+        } while ($n > $before);
+
+        return $n;
+    }
+
     /** Clear open notifications that share a dedupe key (e.g. when AMI recovers). */
     public function dismissByDedupeKey(string $dedupeKey): int
     {

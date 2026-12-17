@@ -148,6 +148,43 @@ final class NotificationCenterTest extends TestCase
         self::assertSame(['Acme trunk', 'Disk high'], $titles);
     }
 
+    public function testDismissAllKeepsWhatOrganizationStaffDoNotOwn(): void
+    {
+        $harness = Harness::sqlite(false);
+        $harness->schema->create('captaincore_notifications', TableKind::SYSTEM, function (Blueprint $table): void {
+            $table->ulid('recipient_user_id')->nullable();
+            $table->ulid('subject_tenant_id')->nullable();
+            $table->string('severity', 16);
+            $table->string('category', 64);
+            $table->string('title', 200);
+            $table->text('body');
+            $table->string('source_module', 64)->nullable();
+            $table->string('dedupe_key', 190)->nullable();
+            $table->datetime('read_at')->nullable();
+            $table->datetime('dismissed_at')->nullable();
+            $table->datetime('email_sent_at')->nullable();
+            $table->json('meta_json')->nullable();
+        });
+
+        $factory = new RecordsFactory($harness->connection, new RecordingAuditHook(), $harness->clock);
+        $center = new NotificationCenter($factory, $harness->clock, new NullMailer());
+
+        $acme = '01TENANTACME0000000000000';
+        $center->publish(title: 'Platform', body: 'x');
+        $center->publish(title: 'Acme', body: 'x', subjectTenantId: $acme);
+        $center->publish(title: 'Globex', body: 'x', subjectTenantId: '01TENANTGLOBEX00000000000');
+        $center->publish(title: 'Mine', body: 'x', recipientUserId: 'staff');
+        $center->publish(title: 'Private', body: 'x', recipientUserId: 'other');
+
+        self::assertSame(2, $center->dismissAll('staff', $acme, false));
+        $left = array_column($center->listForUser('staff', 20), 'title');
+        sort($left);
+        self::assertSame(['Globex', 'Platform'], $left);
+
+        self::assertSame(2, $center->dismissAll('admin', null, true));
+        self::assertSame(['Private'], array_column($center->listForUser('other', 20), 'title'));
+    }
+
     public function testDismissByDedupeKeyAllowsRepublish(): void
     {
         $harness = Harness::sqlite(false);
