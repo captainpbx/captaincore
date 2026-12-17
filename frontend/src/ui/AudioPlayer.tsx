@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { type CSSProperties, useEffect, useRef, useState } from 'react';
 import { axFetch } from '../api';
 
 type SeekRequest = {
@@ -179,6 +179,7 @@ export function AudioPlayer({
           max={100}
           step={0.1}
           value={progress}
+          style={{ '--ax-played': `${progress}%` } as CSSProperties}
           aria-label="Seek"
           onChange={(e) => onSeek(Number(e.target.value))}
         />

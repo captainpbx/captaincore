@@ -1183,8 +1183,8 @@ button.ax-tab:focus-visible {
 .ax-stepper li {
   padding: 0 0 0.45rem;
   border-bottom: 2px solid var(--captain-color-line);
-  color: var(--captain-color-muted);
-  font-size: var(--captain-text-sm);
+  color: var(--captain-color-text);
+  font-size: var(--captain-text-md);
   font-weight: 500;
 }
 
@@ -1200,7 +1200,7 @@ button.ax-tab:focus-visible {
 }
 
 .ax-stepper li button:hover {
-  color: var(--captain-color-text);
+  color: var(--captain-color-accent);
 }
 
 .ax-stepper li.is-done {
@@ -1211,6 +1211,7 @@ button.ax-tab:focus-visible {
 .ax-stepper li.is-current {
   border-bottom-color: var(--captain-color-accent);
   color: var(--captain-color-accent);
+  font-weight: 600;
 }
 
 /* ---------------------------------------------------------------- Dialog and drawer */
@@ -1284,6 +1285,13 @@ button.ax-tab:focus-visible {
   font-size: var(--captain-text-lg);
   font-weight: 600;
   line-height: 1.35;
+}
+
+/* A dialog with steps is a page of its own, so its title looks like a page title. */
+.ax-modal:has(.ax-stepper) .ax-modal-head strong {
+  font-size: var(--captain-text-xl);
+  line-height: var(--captain-control-height);
+  letter-spacing: -0.015em;
 }
 
 .ax-modal-eyebrow,
@@ -2531,26 +2539,30 @@ button.ax-toast-dismiss:hover,
   display: grid;
   flex: none;
   place-items: center;
-  width: 2rem;
-  height: 2rem;
+  width: 2.5rem;
+  height: 2.5rem;
   min-height: 0;
   padding: 0;
-  border: 1px solid var(--captain-color-line-strong);
+  border: 0;
   border-radius: 50%;
-  background: var(--captain-color-surface);
-  color: var(--captain-color-accent);
+  background: var(--captain-color-accent);
+  color: var(--captain-color-on-accent);
   cursor: pointer;
 }
 
 .ax-audio__play svg {
-  width: 1rem;
-  height: 1rem;
+  width: 1.35rem;
+  height: 1.35rem;
 }
 
 .ax-audio__play:hover:not(:disabled),
-.ax-audio.is-playing .ax-audio__play {
-  border-color: var(--captain-color-accent);
-  background: var(--captain-color-accent-fill);
+.app-main button.ax-audio__play:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--captain-color-accent) 85%, var(--captain-color-text));
+}
+
+.ax-audio__play:focus-visible {
+  outline: 2px solid var(--captain-color-focus);
+  outline-offset: 2px;
 }
 
 .ax-audio__play:disabled {
@@ -2572,28 +2584,32 @@ button.ax-toast-dismiss:hover,
   flex: 1;
   width: auto;
   min-width: 3rem;
-  height: 0.25rem;
+  height: 0.375rem;
   min-height: 0;
   padding: 0;
   border: 0;
   border-radius: var(--captain-radius-pill);
-  background: var(--captain-color-line-strong);
+  background: linear-gradient(
+    to right,
+    var(--captain-color-accent) var(--ax-played, 0%),
+    var(--captain-color-line-strong) var(--ax-played, 0%)
+  );
   accent-color: var(--captain-color-accent);
   appearance: none;
   cursor: pointer;
 }
 
 .ax-audio__seek::-webkit-slider-thumb {
-  width: 0.75rem;
-  height: 0.75rem;
+  width: 0.875rem;
+  height: 0.875rem;
   border-radius: 50%;
   background: var(--captain-color-accent);
   appearance: none;
 }
 
 .ax-audio__seek::-moz-range-thumb {
-  width: 0.75rem;
-  height: 0.75rem;
+  width: 0.875rem;
+  height: 0.875rem;
   border: 0;
   border-radius: 50%;
   background: var(--captain-color-accent);
@@ -2623,8 +2639,13 @@ button.ax-toast-dismiss:hover,
 
 .ax-table .ax-audio__play,
 .app-main .ax-table button.ax-audio__play {
-  width: 1.75rem;
-  height: 1.75rem;
+  width: 2rem;
+  height: 2rem;
+}
+
+.ax-table .ax-audio__play svg {
+  width: 1.1rem;
+  height: 1.1rem;
 }
 
 .ax-table .ax-audio.is-idle .ax-audio__seek {
