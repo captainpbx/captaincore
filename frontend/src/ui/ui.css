@@ -455,6 +455,10 @@ button.ax-th__sort.is-active {
 }
 
 /* Row buttons stay quiet so the data leads. */
+.ax-table td.is-end {
+  white-space: nowrap;
+}
+
 .ax-row-actions > button.ax-btn,
 .ax-table td.is-end > button.ax-btn,
 .app-main .ax-table td.is-end > button.ax-btn,
@@ -486,6 +490,31 @@ button.ax-th__sort.is-active {
 .app-main .ax-table td.is-end > button.ax-btn-danger:hover:not(:disabled),
 .app-main .ax-row-actions > button.ax-btn-danger:hover:not(:disabled) {
   background: var(--captain-color-danger-fill);
+}
+
+/* The buttons that end a form. In a dialog they stay in view. */
+.ax-form-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--captain-space-2);
+  margin-top: var(--captain-space-5);
+}
+
+.ax-modal .ax-form-foot {
+  position: sticky;
+  bottom: -1.25rem;
+  z-index: 2;
+  margin: var(--captain-space-5) -1.25rem -1.25rem;
+  padding: var(--captain-space-3) 1.25rem;
+  border-top: 1px solid var(--captain-color-line);
+  background: var(--captain-color-surface);
+}
+
+/* A table inside a card uses the edge of the card. */
+:is(.trunks-card, .ax-panel, .ax-form-section) > .ax-table-wrap {
+  border: 0;
+  border-radius: 0;
 }
 
 /* Locked fields look like text, not like something to type in. */
@@ -2076,6 +2105,47 @@ button.ax-row-expand.is-open .ax-row-expand__icon {
   padding: var(--captain-space-2) var(--captain-space-4);
   border-bottom: 1px solid var(--captain-color-line);
   background: var(--captain-color-accent-fill);
+}
+
+.ax-bulkbar.is-card {
+  margin-bottom: var(--captain-space-3);
+  border: 1px solid var(--captain-color-line);
+  border-radius: var(--captain-radius-lg);
+}
+
+.ax-metrics:has(+ .ax-table-wrap) {
+  margin-bottom: var(--captain-space-4);
+}
+
+.ax-modal-body > .ax-modal-foot:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+/* The buttons of a form that fills the page. They stay in view while it scrolls. */
+.ax-page-foot {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--captain-space-2);
+  margin-top: var(--captain-space-4);
+  padding: var(--captain-space-3) 0;
+  border-top: 1px solid var(--captain-color-line);
+  background: var(--captain-color-bg);
+}
+
+.ax-page-foot > .is-start {
+  margin-right: auto;
+}
+
+.ax-page-note {
+  max-width: 48rem;
+  margin: 0 0 var(--captain-space-3);
+  color: var(--captain-color-muted);
 }
 
 .ax-actions-inline {

@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { AskHost } from './ask';
 import { useT } from '../i18n';
 
 export type ToastKind = 'info' | 'success' | 'warning' | 'error';
@@ -120,6 +121,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={api}>
       {children}
+      <AskHost />
       <div className="ax-toasts" aria-live="polite" aria-relevant="additions text">
         {items.map((row) => (
           <div

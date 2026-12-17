@@ -48,3 +48,4 @@ export { RichTextEditor, toEditorHtml, htmlToPlain, type RichTextEditorHandle } 
 export { Toggle } from './Toggle';
 export { AudioSlot, seedPromptLibrary, type PromptOption } from './AudioSlot';
 export { PromptPicker } from './PromptPicker';
+export { askFirst } from './ask';

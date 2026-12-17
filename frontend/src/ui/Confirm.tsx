@@ -4,7 +4,7 @@ import { Button } from './Button';
 
 type Props = {
   title: string;
-  body: string;
+  body?: string;
   confirmLabel?: string;
   danger?: boolean;
   onCancel: () => void;
@@ -29,7 +29,7 @@ export function Confirm({ title, body, confirmLabel, danger, onCancel, onConfirm
         </>
       }
     >
-      <p className="ax-help-text">{body}</p>
+      {body ? <p>{body}</p> : null}
     </Modal>
   );
 }

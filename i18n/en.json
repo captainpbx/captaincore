@@ -160,5 +160,7 @@
   "save.leave": "Leave",
   "action.cancel": "Cancel",
   "action.confirm": "Confirm",
-  "filter.selected": "{{n}} selected"
+  "filter.selected": "{{n}} selected",
+  "action.delete": "Delete",
+  "confirm.title": "Are you sure?"
 }
