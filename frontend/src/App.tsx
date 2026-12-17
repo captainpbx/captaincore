@@ -839,6 +839,11 @@ function AppFrame({ onSessionKey }: { onSessionKey: (key: string) => void }) {
           >
             <IconPanel />
           </button>
+        </>
+      )}
+      headerEnd={(
+        <>
+          <HeaderSyncApply user={user} page={page} />
           {showTenantSwitcher ? (
             <label className={`tenant-switcher${switching ? ' is-busy' : ''}`}>
               <span className="visually-hidden">{inTenant ? t('tenant.label') : t('tenant.view')}</span>
@@ -863,11 +868,6 @@ function AppFrame({ onSessionKey }: { onSessionKey: (key: string) => void }) {
               <span className="tenant-switcher-name">{singleTenantLabel.name}</span>
             </div>
           ) : null}
-        </>
-      )}
-      headerEnd={(
-        <>
-          <HeaderSyncApply user={user} page={page} />
           <HeaderClock timezone={systemTimezone} />
           <NotificationBell onGo={goTo} />
           <UserProfile user={user} tenant={tenant} onLogout={() => void logout()} />

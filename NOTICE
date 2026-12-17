@@ -29,7 +29,8 @@ based on it must pass these terms on unchanged.
    it must keep, in its Appropriate Legal Notices, the attribution
    "Powered by CaptainPBX" linking to https://www.captainpbx.com, a link
    to the Corresponding Source, and a link to these license terms. In the
-   unmodified admin interface these are the links in the page footer.
+   unmodified interface they open from the name and version in the page
+   footer.
    A modified version may restyle or move them, but they must stay
    readable and reachable by every user of the interface.
 

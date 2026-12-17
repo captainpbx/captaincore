@@ -162,5 +162,9 @@
   "action.confirm": "Confirm",
   "filter.selected": "{{n}} selected",
   "action.delete": "Delete",
-  "confirm.title": "Are you sure?"
+  "confirm.title": "Are you sure?",
+  "about.open": "About {{name}}",
+  "about.powered_by": "Powered by",
+  "about.source": "Source code",
+  "about.license": "License (AGPL-3.0)"
 }
