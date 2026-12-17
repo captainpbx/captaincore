@@ -21,7 +21,19 @@ final class PlatformReadonlyGuard
         'POST /api/v1/tenants/select' => true,
     ];
 
-    public static function allows(string $method, string $path, bool $reveal = false): bool
+    /**
+     * Changes to the account itself. A public demo shares one sign-in, so these stay closed there.
+     *
+     * @var array<string, true>
+     */
+    private const OWN_ACCOUNT = [
+        'POST /api/v1/auth/password' => true,
+        'POST /api/v1/auth/mfa/enroll/start' => true,
+        'POST /api/v1/auth/mfa/enroll/confirm' => true,
+        'PUT /api/v1/auth/preferences' => true,
+    ];
+
+    public static function allows(string $method, string $path, bool $reveal = false, bool $publicDemo = false): bool
     {
         if ($reveal || self::isSecretRead($path)) {
             return false;
@@ -30,7 +42,12 @@ final class PlatformReadonlyGuard
             return true;
         }
 
-        return isset(self::ALLOW[$method . ' ' . $path]);
+        $call = $method . ' ' . $path;
+        if ($publicDemo && isset(self::OWN_ACCOUNT[$call])) {
+            return false;
+        }
+
+        return isset(self::ALLOW[$call]);
     }
 
     /** Reads that return a password or SIP secret. */

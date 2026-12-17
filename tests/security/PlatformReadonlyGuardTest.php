@@ -80,4 +80,20 @@ final class PlatformReadonlyGuardTest extends TestCase
             'queuecommand.wallboard',
         ], $kept);
     }
+
+    public function testPublicDemoAlsoClosesChangesToTheSharedAccount(): void
+    {
+        foreach ([
+            ['POST', '/api/v1/auth/password'],
+            ['POST', '/api/v1/auth/mfa/enroll/start'],
+            ['POST', '/api/v1/auth/mfa/enroll/confirm'],
+            ['PUT', '/api/v1/auth/preferences'],
+        ] as [$method, $path]) {
+            self::assertTrue(PlatformReadonlyGuard::allows($method, $path), "$method $path");
+            self::assertFalse(PlatformReadonlyGuard::allows($method, $path, false, true), "demo $method $path");
+        }
+        self::assertTrue(PlatformReadonlyGuard::allows('GET', '/api/v1/extensions', false, true));
+        self::assertTrue(PlatformReadonlyGuard::allows('POST', '/api/v1/tenants/select', false, true));
+        self::assertTrue(PlatformReadonlyGuard::allows('POST', '/api/v1/auth/logout', false, true));
+    }
 }
