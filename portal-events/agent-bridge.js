@@ -1,83 +1,130 @@
 /**
- * Voice agent bridge: its own process, so a fault here cannot touch presence or app audio streams.
- * Listens on 127.0.0.1 only. The vendor key is fetched per call over the signed loopback API and
- * lives only in memory.
+ * Voice agent bridge: its own service, so a fault here cannot touch presence or app audio streams.
+ * This process takes calls from the phone system and hands each one to the worker with the fewest.
+ * It also tells the phone system how a call ended. Listens on 127.0.0.1 only. The vendor key is
+ * fetched per call over the signed loopback API and lives only in a worker's memory.
  */
+import { fork } from 'node:child_process';
+import http from 'node:http';
 import net from 'node:net';
-import https from 'node:https';
-import { createHmac } from 'node:crypto';
-import { BRIDGE_VERSION, frame, handleCall } from './agent-call.js';
+import os from 'node:os';
+import { serverApi } from './agent-api.js';
+import { frame } from './agent-call.js';
+import { Reports } from './agent-reports.js';
+import { Results } from './agent-results.js';
 
 const host = '127.0.0.1';
-const port = Number(process.env.CAPTAIN_AGENT_BRIDGE_PORT || 9094);
-const maxCalls = Number(process.env.CAPTAIN_AGENT_BRIDGE_MAX || 40);
-const secret = process.env.APP_SECRET || '';
-const API = '/api/v1/captainai/internal/';
-if (!secret) {
+const number = (name, fallback) => {
+  const n = Number(process.env[name]);
+  return Number.isInteger(n) && n > 0 ? n : fallback;
+};
+const port = number('CAPTAIN_AGENT_BRIDGE_PORT', 9094);
+const resultPort = number('CAPTAIN_AGENT_RESULT_PORT', 9095);
+// Half the cores stay free for the phone system, web server and database.
+const workerCount = Math.min(32, number('CAPTAIN_AGENT_WORKERS', Math.max(1, Math.floor(os.cpus().length / 2))));
+const maxCalls = number('CAPTAIN_AGENT_BRIDGE_MAX', workerCount * 40);
+const perWorker = Math.ceil(maxCalls / workerCount);
+if (!process.env.APP_SECRET) {
   console.error('APP_SECRET is not set');
   process.exit(1);
 }
 
-const agent = new https.Agent({ keepAlive: true, maxSockets: 20, rejectUnauthorized: false }); // loopback only
+const results = new Results();
+const server = serverApi(process.env.APP_SECRET, { port: number('CAPTAIN_API_PORT', 443) });
+const reports = new Reports(process.env.CAPTAIN_AGENT_SPOOL || '/var/lib/captainpbx/agent-reports', (body) => server.end(body));
+const workers = new Set();
+let stopping = false;
+let refused = 0;
 
-function get(name, query, data) {
-  const payload = data ? JSON.stringify(data) : '';
-  const path = `${API}${name}?${new URLSearchParams(query)}`;
-  const time = Math.floor(Date.now() / 1000);
-  const mac = createHmac('sha256', secret).update(`captainai-bridge:${time}:${path}\n${payload}`).digest('hex');
-  return new Promise((resolve, reject) => {
-    const req = https.request({ method: 'GET', host, port: 443, path, agent, timeout: 2000, headers: { 'X-Captain-Bridge': `${time}:${mac}`, Accept: 'application/json', ...(payload ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } : {}) } }, (res) => {
-      let body = '';
-      res.setEncoding('utf8');
-      res.on('data', (d) => { if (body.length < 1 << 20) body += d; });
-      res.on('end', () => {
-        if (res.statusCode !== 200) {
-          resolve(null);
-          return;
-        }
-        try { resolve(JSON.parse(body)); } catch (e) { reject(e); }
-      });
-      res.on('error', reject);
-    });
-    req.on('timeout', () => req.destroy(new Error('timeout')));
-    req.on('error', reject);
-    req.end(payload || undefined);
+function startWorker() {
+  const w = { calls: 0, since: Date.now(), child: fork(new URL('./agent-worker.js', import.meta.url)) };
+  workers.add(w);
+  w.child.on('message', (m) => {
+    if (m?.type === 'free') w.calls = Math.max(0, w.calls - 1);
+    else if (m?.type === 'result') {
+      results.set(m.session, m.line);
+      if (w.child.connected) w.child.send({ type: 'kept', id: m.id }, () => {});
+    }
+  });
+  w.child.on('error', (e) => console.error(`agent-bridge: worker: ${e.message}`));
+  w.child.on('exit', (code, signal) => {
+    workers.delete(w);
+    if (stopping) return;
+    console.error(`agent-bridge: worker ended (${signal || code}) with ${w.calls} calls, starting another`);
+    setTimeout(() => { if (!stopping) startWorker(); }, Date.now() - w.since < 5000 ? 2000 : 0);
   });
 }
 
-const api = {
-  claim: (session) => get('claim', { session, v: String(BRIDGE_VERSION) }),
-  end: (session, r) => get('end', { session }, { session, outcome: r.outcome, reason: r.reason, seconds: r.seconds, request_id: r.requestId, about: r.about, quality: r.quality }),
-};
+/** No room: tell the phone system so, before any vendor is involved. */
+function refuse(sock) {
+  refused++;
+  let buf = Buffer.alloc(0);
+  const timer = setTimeout(() => sock.destroy(), 2000);
+  sock.on('close', () => clearTimeout(timer));
+  sock.on('data', (d) => {
+    buf = Buffer.concat([buf, d]);
+    if (buf.length < 19) return;
+    sock.removeAllListeners('data');
+    if (buf[0] === 0x01) {
+      const session = buf.subarray(3, 19).toString('hex').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
+      results.set(session, 'else:full:');
+      reports.deliver({ session, outcome: 'else', reason: 'full', seconds: 0 });
+    }
+    sock.end(frame(0x00));
+  });
+  sock.resume();
+}
 
-const calls = new Set();
-const server = net.createServer((sock) => {
-  sock.setNoDelay(true);
-  if (calls.size >= maxCalls) {
-    sock.on('error', () => {});
-    sock.end(frame(0x00)); // the phone system takes the other path
+const phones = net.createServer({ pauseOnConnect: true }, (sock) => {
+  sock.on('error', () => {});
+  const w = [...workers].filter((x) => x.child.connected && x.calls < perWorker).sort((a, b) => a.calls - b.calls)[0];
+  const total = [...workers].reduce((n, x) => n + x.calls, 0);
+  if (!w || total >= maxCalls) {
+    refuse(sock);
     return;
   }
-  const call = handleCall(sock, api, {
-    vendorUrl: process.env.CAPTAIN_AGENT_VENDOR_URL || '',
-    onEnd: () => calls.delete(call),
+  w.calls++;
+  w.child.send({ type: 'call' }, sock, (e) => {
+    if (!e) return;
+    w.calls = Math.max(0, w.calls - 1);
+    sock.destroy();
   });
-  calls.add(call);
 });
-server.on('error', (e) => {
-  console.error(`agent-bridge: ${e.message}`);
-  process.exit(1);
-});
-server.listen(port, host, () => console.log(`agent-bridge listening on ${host}:${port}`));
 
-let stopping = false;
+const answers = http.createServer((req, res) => {
+  const url = new URL(req.url, 'http://localhost');
+  let body = '';
+  if (req.method === 'GET' && url.pathname === '/result') body = results.get(url.searchParams.get('session') || '');
+  else if (req.method === 'GET' && url.pathname === '/health') {
+    body = JSON.stringify({ max: maxCalls, refused, workers: [...workers].map((w) => ({ pid: w.child.pid, calls: w.calls, up_seconds: Math.round((Date.now() - w.since) / 1000) })) });
+  }
+  res.writeHead(200, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store', Connection: 'close' });
+  res.end(body);
+});
+
+for (const s of [phones, answers]) {
+  s.on('error', (e) => {
+    console.error(`agent-bridge: ${e.message}`);
+    process.exit(1);
+  });
+}
+for (let i = 0; i < workerCount; i++) startWorker();
+reports.resume().then((n) => { if (n) console.log(`agent-bridge: sending ${n} kept call reports`); });
+answers.listen(resultPort, host);
+phones.listen(port, host, () => console.log(`agent-bridge listening on ${host}:${port}, ${workerCount} workers, ${maxCalls} calls`));
+
 for (const signal of ['SIGTERM', 'SIGINT']) {
   process.on(signal, () => {
     if (stopping) return;
     stopping = true;
-    server.close();
-    for (const call of calls) call.stop('bridge_stopping');
-    const wait = setInterval(() => { if (calls.size === 0) process.exit(0); }, 50);
-    setTimeout(() => { clearInterval(wait); process.exit(0); }, 4000);
+    phones.close();
+    for (const w of workers) if (w.child.connected) w.child.send({ type: 'stop' }, () => {});
+    // The phone system still asks for the last outcomes.
+    const wait = setInterval(() => {
+      if (workers.size > 0) return;
+      clearInterval(wait);
+      setTimeout(() => process.exit(0), 1000);
+    }, 50);
+    setTimeout(() => process.exit(0), 6000);
   });
 }

@@ -1,123 +1,84 @@
 /** Deepgram Voice Agent. Contract: agent-vendors.js. */
-import WebSocket from 'ws';
-import { agentFunctions } from './agent-functions.js';
+import { vendorSocket } from './agent-socket.js';
 
-const OPEN_MS = 2000;
-const PING_MS = 10000;
 const LATENCY = { stt_latency: 'stt', ttt_token_latency: 'llm', tts_latency: 'tts', total_latency: 'total' };
-const MAX_BACKLOG = 64 * 1024; // eight seconds of audio the vendor has not taken
-
 const DEEPGRAM_URL = 'wss://agent.deepgram.com/v1/agent/converse';
+
+// Languages the turn-aware listening model knows; others use nova-3.
+const FLUX_LANGUAGES = ['en', 'es', 'fr', 'de', 'hi', 'ru', 'pt', 'ja', 'it', 'nl'];
+
+function listenWith(model, language) {
+  const short = String(language || 'en').slice(0, 2);
+  if (model === 'flux-general-multi' && FLUX_LANGUAGES.includes(short)) return { type: 'deepgram', version: 'v2', model, language_hints: [short] };
+  if (model === 'flux-general-en' && short === 'en') return { type: 'deepgram', version: 'v2', model };
+  return { type: 'deepgram', model: !model || model.startsWith('flux-') ? 'nova-3' : model, language };
+}
+
+function speakWith(voice) {
+  // The two voice families live behind different versions of the same service.
+  return { type: 'deepgram', version: voice.startsWith('flux-') ? 'v2' : 'v1', model: voice };
+}
 
 export function deepgramSettings(cfg) {
   const models = cfg.models || {};
+  // The vendor starts to answer before it is sure the caller has finished. Notes may be early; everything else must wait.
+  const functions = cfg.functions.map(({ final, ...f }) => (final ? { ...f, defer_until_eot: true } : f));
   return {
     type: 'Settings',
+    ...(cfg.keep_private ? { mip_opt_out: true } : {}),
     audio: {
       input: { encoding: 'mulaw', sample_rate: 8000 },
       output: { encoding: 'mulaw', sample_rate: 8000, container: 'none' },
     },
     agent: {
-      listen: { provider: { type: 'deepgram', model: models.listen || 'nova-3', language: cfg.language } },
-      think: { provider: { type: models.think_provider || 'open_ai', model: models.think || 'gpt-4o-mini' }, prompt: cfg.prompt, functions: agentFunctions(cfg) },
-      speak: { provider: { type: 'deepgram', model: cfg.voice || 'aura-2-thalia-en' } },
+      listen: { provider: listenWith(models.listen, cfg.language) },
+      think: { provider: { type: models.think_provider || 'open_ai', model: models.think || 'gpt-4o-mini' }, prompt: cfg.prompt, functions },
+      speak: { provider: speakWith(cfg.voice || 'aura-2-thalia-en') },
       ...(cfg.greeting ? { greeting: cfg.greeting } : {}),
     },
   };
 }
 
 export function connectDeepgram(cfg, on, options) {
-  const ws = new WebSocket(options.vendorUrl || DEEPGRAM_URL, {
-    headers: { Authorization: `Token ${cfg.api_key}` },
-    handshakeTimeout: OPEN_MS,
-    maxPayload: 4 << 20,
+  const line = vendorSocket(options.vendorUrl || DEEPGRAM_URL, { Authorization: `Token ${cfg.api_key}` }, on, {
+    audio: (data) => on.audio(data),
+    text: (m) => {
+      switch (m.type) {
+        case 'Welcome':
+          if (typeof m.request_id === 'string') on.requestId(m.request_id);
+          line.json(deepgramSettings(cfg));
+          break;
+        case 'InjectionRefused': on.refused(); break;
+        case 'SettingsApplied': on.ready(); break;
+        case 'UserStartedSpeaking': on.interrupt(); break;
+        case 'ConversationText': (m.role === 'user' ? on.user : on.agent)(String(m.content ?? '')); break;
+        case 'FunctionCallRequest':
+          for (const f of Array.isArray(m.functions) ? m.functions : []) {
+            if (f.client_side === false) continue;
+            let args = {};
+            try { args = JSON.parse(f.arguments || '{}'); } catch { /* treated as no arguments */ }
+            on.tool({ id: f.id, name: f.name, args: args && typeof args === 'object' ? args : {}, signature: f.thought_signature });
+          }
+          break;
+        case 'FunctionCallCancelled':
+          for (const f of Array.isArray(m.functions) ? m.functions : []) on.cancelled(f?.id);
+          break;
+        case 'AgentAudioDone': on.done(); break;
+        case 'LatencyReport':
+          for (const [field, part] of Object.entries(LATENCY)) if (m[field] !== undefined) on.latency(part, Number(m[field]) * 1000);
+          break;
+        case 'Warning': on.warning(m.code); break;
+        case 'Error': line.fail('vendor_error', m.code, m.description); break;
+        default:
+      }
+    },
   });
-  let closed = false;
-  let pinged = 0;
-  const ping = () => {
-    if (ws.readyState !== WebSocket.OPEN) return;
-    pinged = Date.now();
-    ws.ping();
-  };
-  let pinger = null;
-  const stopPing = () => clearInterval(pinger);
-  ws.on('open', () => {
-    on.open();
-    pinger = setInterval(ping, PING_MS);
-    ping();
-  });
-  ws.on('pong', () => {
-    if (pinged) on.rtt(Date.now() - pinged);
-    pinged = 0;
-  });
-  const close = (reason, code = '') => {
-    if (closed) return;
-    closed = true;
-    stopPing();
-    try { ws.terminate(); } catch { /* already closed */ }
-    on.closed(reason, code);
-  };
-  ws.on('message', (data, binary) => {
-    if (closed) return;
-    if (binary) {
-      on.audio(data);
-      return;
-    }
-    let m;
-    try { m = JSON.parse(String(data)); } catch { return; }
-    switch (m?.type) {
-      case 'Welcome':
-        if (typeof m.request_id === 'string') on.requestId(m.request_id);
-        ws.send(JSON.stringify(deepgramSettings(cfg)));
-        break;
-      case 'InjectionRefused': on.refused(); break;
-      case 'SettingsApplied': on.ready(); break;
-      case 'UserStartedSpeaking': on.interrupt(); break;
-      case 'ConversationText': (m.role === 'user' ? on.user : on.agent)(String(m.content ?? '')); break;
-      case 'FunctionCallRequest':
-        for (const f of Array.isArray(m.functions) ? m.functions : []) {
-          if (f.client_side === false) continue;
-          let args = {};
-          try { args = JSON.parse(f.arguments || '{}'); } catch { /* treated as no arguments */ }
-          on.tool({ id: f.id, name: f.name, args: args && typeof args === 'object' ? args : {}, signature: f.thought_signature });
-        }
-        break;
-      case 'AgentAudioDone': on.done(); break;
-      case 'LatencyReport':
-        for (const [field, part] of Object.entries(LATENCY)) if (m[field] !== undefined) on.latency(part, Number(m[field]) * 1000);
-        break;
-      case 'Warning': on.warning(m.code); break;
-      case 'Error': close('vendor_error', m.code); break;
-      default:
-    }
-  });
-  ws.on('close', (code) => close('vendor_error', `WS_${code}`));
-  ws.on('error', (e) => close('vendor_error', /^Unexpected server response: (\d+)/.exec(e.message)?.[1]?.replace(/^/, 'HTTP_') || e.code || 'CONNECT_FAILED'));
 
   return {
-    send(ulaw) {
-      if (closed || ws.readyState !== WebSocket.OPEN) return;
-      if (ws.bufferedAmount > MAX_BACKLOG) {
-        close('vendor_slow');
-        return;
-      }
-      ws.send(ulaw);
-    },
-    answer(call, content) {
-      if (!closed && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: 'FunctionCallResponse', id: call.id, name: call.name, content, ...(call.signature ? { thought_signature: call.signature } : {}) }));
-      }
-    },
-    /** Speaks fixed text after what is being said now. */
-    say(message) {
-      if (!closed && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: 'InjectAgentMessage', behavior: 'queue', message }));
-      }
-    },
-    close() {
-      closed = true;
-      stopPing();
-      try { ws.close(1000); setTimeout(() => ws.terminate(), 500).unref(); } catch { /* already closed */ }
-    },
+    send: (ulaw) => line.audio(ulaw),
+    answer: (call, content) => line.json({ type: 'FunctionCallResponse', id: call.id, name: call.name, content, ...(call.signature ? { thought_signature: call.signature } : {}) }),
+    say: (message) => line.json({ type: 'InjectAgentMessage', behavior: 'queue', message }),
+    tell: (content) => line.json({ type: 'InjectUserMessage', content }),
+    close: () => line.close(),
   };
 }

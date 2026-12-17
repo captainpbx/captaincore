@@ -9,7 +9,15 @@ import { deepgramSettings } from '../agent-deepgram.js';
 import { CallQuality } from '../agent-quality.js';
 
 const ID = Buffer.from('0123456789abcdef0123456789abcdef', 'hex');
-const CFG = { driver: 'deepgram', api_key: 'k', language: 'en', voice: '', greeting: 'Hi', prompt: 'p', max_seconds: 60, silence_seconds: 30,
+const notes = { type: 'object', properties: { summary: { type: 'string' }, topic: { type: 'string' } }, required: ['summary', 'topic'] };
+const transferTo = (...keys) => ({ name: 'transfer_call', description: `Send the caller on. Choices: ${keys.join('; ')}`, parameters: { type: 'object', properties: { to: { type: 'string', enum: keys } } }, final: true });
+// The server sends these, see AgentActions.php.
+const FUNCTIONS = [
+  { name: 'save_notes', description: 'n', parameters: notes },
+  { name: 'end_call', description: 'e', parameters: notes, final: true },
+  { name: 'report_caller', description: 'r', parameters: { type: 'object', properties: { kind: { type: 'string' } } }, final: true },
+];
+const CFG = { functions: [...FUNCTIONS, transferTo('t0000000a')], driver: 'deepgram', api_key: 'k', language: 'en', voice: '', greeting: 'Hi', prompt: 'p', max_seconds: 60, silence_seconds: 30,
   transfers: [{ key: 't0000000a', name: 'Sales', when: '' }] };
 const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 
@@ -43,17 +51,23 @@ async function setup(t, { cfg = {}, onWs = () => {}, limits = {}, claim, vendorU
   const phone = net.connect(server.address().port, '127.0.0.1');
   phone.on('error', () => {});
   const got = { frames: 0, voiced: 0 };
-  phone.on('data', (d) => {
-    for (let i = 0; i + 3 <= d.length;) {
+  let rest = Buffer.alloc(0);
+  phone.on('data', (chunk) => {
+    const d = Buffer.concat([rest, chunk]);
+    let i = 0;
+    while (i + 3 <= d.length) {
       const len = d.readUInt16BE(i + 1);
+      if (i + 3 + len > d.length) break;
       if (d[i] === 0x10) { got.frames++; if (!d.subarray(i + 3, i + 3 + len).every((x) => x === 0)) got.voiced++; }
       i += 3 + len;
     }
+    rest = d.subarray(i);
   });
+  const closed = once(phone, 'close'); // only now everything the caller gets has arrived
   await once(phone, 'connect');
   const mic = setInterval(() => { if (phone.writable) phone.write(frame(0x10, Buffer.alloc(320, 1))); }, 20);
   t.after(() => { clearInterval(mic); phone.destroy(); server.close(); for (const c of wss.clients) c.terminate(); wss.close(); call?.stop('test'); });
-  return { phone, ended, report, got, heard, mic, wss, stop: (r) => call.stop(r), start: () => phone.write(frame(0x01, ID)) };
+  return { phone, closed, ended, report, got, heard, mic, wss, stop: (r) => call.stop(r), start: () => phone.write(frame(0x01, ID)) };
 }
 const tool = (name, args) => JSON.stringify({ type: 'FunctionCallRequest', functions: [{ id: 'f', name, arguments: JSON.stringify(args), client_side: true }] });
 
@@ -64,17 +78,13 @@ test('mu-law survives a round trip', () => {
   }
 });
 
-test('only fixed choices are offered to the model', () => {
-  const f = deepgramSettings(CFG).agent.think.functions;
-  assert.deepEqual(f.find((x) => x.name === 'transfer_call').parameters.properties.to.enum, ['t0000000a']);
-  assert.equal(deepgramSettings({ ...CFG, transfers: [] }).agent.think.functions.length, 2);
-});
-
 test('audio spoken while connecting is kept, and the caller hears the agent', async (t) => {
   const c = await setup(t, { onWs: (ws) => ws.send(Buffer.alloc(1600, 5)) });
   c.start();
   await sleep(600);
-  assert.ok(c.heard.length > 15, `heard ${c.heard.length}`);
+  const heard = c.heard.reduce((n, b) => n + b.length, 0) / 160;
+  assert.ok(heard > 15, `heard ${heard}`);
+  for (let i = 0; i < 40 && c.got.voiced < 10; i++) await sleep(50);
   assert.equal(c.got.voiced, 10);
   assert.ok(c.got.frames >= 24 && c.got.frames <= 36, `paced ${c.got.frames}`);
 });
@@ -85,8 +95,8 @@ test('transfer waits for speech, then reports before closing', async (t) => {
   await c.ended;
   assert.deepEqual([c.report.outcome, c.report.reason, c.report.requestId, c.report.socketOpen], ['t0000000a', 'transfer', 'rq', true]);
   assert.deepEqual(c.report.about, { summary: 'Wants a quote', caller_name: 'Ann', topic: 'Quote' });
-  assert.ok(c.got.voiced >= 19, `voiced ${c.got.voiced}`);
-  await once(c.phone, 'close');
+  await c.closed;
+  assert.equal(c.got.voiced, 20);
   assert.equal(c.report.n, 1);
 });
 
@@ -99,7 +109,8 @@ test('a goodbye spoken after the transfer was chosen plays to its end, and the c
   c.start();
   await c.ended;
   assert.equal(c.report.outcome, 't0000000a');
-  assert.ok(c.got.voiced >= 49, `voiced ${c.got.voiced}`);
+  await c.closed;
+  assert.equal(c.got.voiced, 50);
   const late = c.heard.slice(sentAt);
   assert.ok(late.length > 5 && late.every((b) => b.every((x) => x === 0xff)), 'the vendor hears silence');
 });
@@ -109,7 +120,8 @@ test('a goodbye already received plays when the vendor hangs up', async (t) => {
   c.start();
   await c.ended;
   assert.deepEqual([c.report.outcome, c.report.reason], ['finished', 'done']);
-  assert.ok(c.got.voiced >= 49, `voiced ${c.got.voiced}`);
+  await c.closed;
+  assert.equal(c.got.voiced, 50);
 });
 
 test('no goodbye does not hold up a transfer', async (t) => {
@@ -185,6 +197,9 @@ test('notes saved during the call survive a hang up, with the transcript', async
   c.phone.destroy();
   await c.ended;
   assert.deepEqual(c.report.about, { summary: 'Boiler leaks, 5 Elm St', topic: 'Leak', caller_name: 'Ann', urgency: 'high', transcript: 'Agent: Hello\nCaller: My boiler leaks' });
+  const said_ = c.report.events.filter((e) => e[1] === 'said');
+  assert.deepEqual(said_.map((e) => e[2]), ['agent', 'caller'], 'one time for every line, in the same order');
+  assert.ok(said_.every((e) => Number.isInteger(e[0]) && e[0] >= 0));
 });
 
 test('the vendor models can be chosen', () => {
@@ -356,6 +371,31 @@ test('reply time runs from the end of the caller speech to the first agent audio
   assert.ok(s.caller_talk_ms > 900 && s.caller_talk_ms <= 1000);
 });
 
+test('speech that was still playing is not taken for the answer, and late words count as a slow answer', () => {
+  const talk = (q, from, to) => { for (let now = from; now < to; now += 20) q.caller(voice(now < from + 200 ? 20 : 4000), now); };
+  const q = new CallQuality(0);
+  talk(q, 0, 2000);
+  q.said(2500);
+  q.played(1, 2510); // the greeting goes on
+  assert.equal(q.snapshot().reply_ms, null);
+  q.received(3000, 2);
+  q.played(1, 3020);
+  q.played(0, 3040);
+  q.played(0, 3060);
+  assert.equal(q.snapshot().reply_ms, 1080);
+  const late = new CallQuality(0);
+  talk(late, 0, 2000);
+  late.said(10000);
+  late.received(10010);
+  late.played(0, 10020);
+  assert.equal(late.snapshot().reply_ms, 8040);
+  const unknown = new CallQuality(0);
+  unknown.said(5000);
+  unknown.received(5001);
+  unknown.played(0, 5002);
+  assert.equal(unknown.snapshot().reply_ms, null);
+});
+
 test('steady noise is not speech, silence suppression is not jitter, loud audio is clipped', () => {
   const q = new CallQuality(0);
   for (let now = 0; now < 4000; now += 20) q.caller(voice(1200), now);
@@ -391,4 +431,33 @@ test('a failed call says why', async (t) => {
   c.start();
   await c.ended;
   assert.equal(c.report.quality.error, 'FAILED_TO_THINK');
+});
+
+test('actions that cannot be undone wait until the caller has finished', () => {
+  const f = deepgramSettings(CFG).agent.think.functions;
+  assert.ok(f.every((x) => !('final' in x)));
+  assert.deepEqual(Object.fromEntries(f.map((x) => [x.name, x.defer_until_eot === true])), { save_notes: false, end_call: true, report_caller: true, transfer_call: true });
+});
+
+test('the voice and listening family choose the right version', () => {
+  const s = (o) => deepgramSettings({ ...CFG, ...o });
+  assert.deepEqual(s({ voice: 'flux-artur-pt', language: 'pt' }).agent.speak.provider, { type: 'deepgram', version: 'v2', model: 'flux-artur-pt' });
+  assert.equal(s({ voice: 'aura-2-thalia-en' }).agent.speak.provider.version, 'v1');
+  assert.deepEqual(s({ language: 'pt-BR', models: { listen: 'flux-general-multi' } }).agent.listen.provider, { type: 'deepgram', version: 'v2', model: 'flux-general-multi', language_hints: ['pt'] });
+  assert.deepEqual(s({ language: 'pl', models: { listen: 'flux-general-multi' } }).agent.listen.provider, { type: 'deepgram', model: 'nova-3', language: 'pl' });
+  assert.equal(s({ keep_private: true }).mip_opt_out, true);
+  assert.ok(!('mip_opt_out' in s({})));
+});
+
+test('a goodbye is taken back when the caller goes on talking, being blocked is not', async (t) => {
+  const run = async (result) => {
+    const c = await setup(t, { limits: { drainMs: 600, speakMs: 300, settleMs: 100 }, onWs: (ws) => {
+      ws.send(tool('end_call', { result }));
+      setTimeout(() => ws.send(JSON.stringify({ type: 'FunctionCallCancelled', functions: [{ id: 'f', name: 'end_call' }] })), 100);
+    } });
+    c.start();
+    return Promise.race([c.ended.then(() => 'ended'), sleep(1300).then(() => 'talking')]);
+  };
+  assert.equal(await run('finished'), 'talking');
+  assert.equal(await run('blocked'), 'ended');
 });

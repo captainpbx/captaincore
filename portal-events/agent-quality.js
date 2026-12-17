@@ -9,6 +9,8 @@ const MAX_GAP_MS = 200; // longer pauses are silence suppression, not jitter
 const PAUSE_MS = 40; // a gap in the agent's speech the caller can hear
 const PAUSE_MAX_MS = 3000;
 const MAX_SAMPLES = 500;
+const LATE_WORDS_MS = 15000; // the vendor may need this long to notice that the caller stopped
+const NEW_SENTENCE_MS = 2500; // after a longer silence the caller starts again
 
 const avg = (list) => (list.length ? Math.round(list.reduce((a, b) => a + b, 0) / list.length) : null);
 const max = (list) => (list.length ? Math.round(Math.max(...list)) : null);
@@ -31,6 +33,8 @@ export class CallQuality {
     this.rtts = [];
     this.warnings = new Set();
     this.error = '';
+    this.errorText = '';
+    this.errorVendor = '';
     this.interrupts = 0;
     // caller
     this.frames = 0;
@@ -42,6 +46,7 @@ export class CallQuality {
     this.floor = QUIET_RMS / 3;
     this.loud = 0;
     this.lastSpeech = 0;
+    this.began = 0; // when the caller started the sentence that is not understood yet
     this.speechFrames = 0;
     this.speechPower = 0;
     this.samples = 0;
@@ -49,6 +54,7 @@ export class CallQuality {
     // agent
     this.agentFrames = 0;
     this.turn = 0; // when the caller stopped speaking and waits for an answer
+    this.behind = -1; // frames of older speech that play before the answer, -1 until the answer arrives
     this.open = false; // the vendor has not finished this sentence
     this.dry = 0; // when speech ran out in the middle of a sentence
     this.pauses = 0;
@@ -88,17 +94,26 @@ export class CallQuality {
     if (rms > Math.max(QUIET_RMS, this.floor * 2.5)) {
       this.speechFrames++;
       this.speechPower += power;
-      if (++this.loud >= LOUD_FRAMES) this.lastSpeech = now;
+      if (++this.loud >= LOUD_FRAMES) {
+        if (!this.began || now - this.lastSpeech > NEW_SENTENCE_MS) this.began = now - (LOUD_FRAMES - 1) * FRAME_MS;
+        this.lastSpeech = now;
+      }
     } else this.loud = 0;
   }
 
-  /** The vendor understood what the caller said. */
+  /** The vendor understood what the caller said. Returns when the caller began to say it. */
   said(now = Date.now()) {
-    this.turn = this.lastSpeech && now - this.lastSpeech < 6000 ? this.lastSpeech : now;
+    // When nobody can tell when the caller stopped, the answer is not measured: a guess would look too fast.
+    this.turn = this.lastSpeech && now - this.lastSpeech < LATE_WORDS_MS ? this.lastSpeech : 0;
+    this.behind = -1;
+    const began = this.began || now;
+    this.began = 0;
+    return began;
   }
 
-  /** Speech arrived from the vendor. */
-  received(now = Date.now()) {
+  /** Speech arrived from the vendor; waiting is how many older frames still have to play. */
+  received(now = Date.now(), waiting = 0) {
+    if (this.turn && this.behind < 0) this.behind = waiting;
     if (this.dry) {
       const gap = now - this.dry;
       if (gap >= PAUSE_MS && gap <= PAUSE_MAX_MS) {
@@ -114,7 +129,8 @@ export class CallQuality {
   played(left, now = Date.now()) {
     this.agentFrames++;
     this.mark('first', now);
-    if (this.turn) {
+    if (this.turn && this.behind > 0) this.behind--;
+    else if (this.turn && this.behind === 0) {
       if (now - this.turn <= 30000) keep(this.replies, now - this.turn);
       this.turn = 0;
     }
@@ -128,6 +144,7 @@ export class CallQuality {
 
   interrupted(speaking) {
     if (speaking) this.interrupts++;
+    this.behind = -1;
     this.sentenceDone();
   }
 
@@ -143,8 +160,12 @@ export class CallQuality {
     if (c && this.warnings.size < 10) this.warnings.add(c);
   }
 
-  failed(code) {
-    this.error ||= String(code || '').replace(/[^A-Za-z0-9_]/g, '').slice(0, 48);
+  /** The first fault counts: what comes after it is often only a consequence. */
+  failed(code, words = '', driver = '') {
+    if (this.error) return;
+    this.error = String(code || '').replace(/[^A-Za-z0-9_]/g, '').slice(0, 48);
+    this.errorText = String(words || '').slice(0, 300);
+    this.errorVendor = driver;
   }
 
   snapshot() {
@@ -177,6 +198,8 @@ export class CallQuality {
       agent_talk_ms: this.agentFrames * FRAME_MS,
       warnings: [...this.warnings],
       error: this.error,
+      error_text: this.errorText,
+      error_vendor: this.errorVendor,
     };
   }
 }
