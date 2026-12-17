@@ -12,6 +12,10 @@ use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 use Symfony\Component\HttpKernel\Event\RequestEvent;
 use Symfony\Component\HttpKernel\KernelEvents;
 
+/**
+ * On a public demo only platform administrators may change anything. Everyone
+ * else is view-only, also when a portal sign-in is used on the admin side.
+ */
 final class PortalReadonlySubscriber implements EventSubscriberInterface
 {
     public function __construct(
@@ -27,7 +31,7 @@ final class PortalReadonlySubscriber implements EventSubscriberInterface
 
     public function onRequest(RequestEvent $event): void
     {
-        if (!$event->isMainRequest() || !$this->portalReadonly->active()) {
+        if (!$event->isMainRequest() || !$this->portalReadonly->enabled()) {
             return;
         }
         $request = $event->getRequest();
@@ -36,10 +40,11 @@ final class PortalReadonlySubscriber implements EventSubscriberInterface
             return;
         }
         try {
-            if ($this->session->identity() === null) {
-                return;
-            }
+            $identity = $this->session->identity();
         } catch (\Throwable) {
+            return;
+        }
+        if ($identity === null || ($identity->isPlatformAdmin && !$this->portalReadonly->active())) {
             return;
         }
         if (!PortalReadonlyGuard::allows($request->getMethod(), $path)) {
