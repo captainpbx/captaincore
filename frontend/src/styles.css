@@ -771,7 +771,7 @@ select {
   background: var(--captain-btn-hover);
 }
 
-.app-main button[type="button"]:not(.ax-btn):not(.ax-tab):not(.ax-toggle__btn):not(.ax-help):not(.ax-modal-close):not(.ax-row-expand):not(.outbound-preset):not(.outbound-var):not(.outbound-linkish):not(.queue-chip):not(.queue-link):not(.queue-mode-card):not(.queue-pick-add):not(.cp-chip):not(.cp-kpi--btn):not(.cp-linkish):not(.cp-starter-card):not(.cp-wizard__step):not(.cdr-kpi):not(.cdr-chip):not(.dir-link):not(.cai-switch):not(.cai-view-seg__btn):not(.cai-linkish):not(.cai-chip) {
+.app-main button[type="button"]:not(.ax-btn):not(.ax-tab):not(.ax-toggle__btn):not(.ax-help):not(.ax-modal-close):not(.ax-row-expand):not(.outbound-preset):not(.outbound-var):not(.outbound-linkish):not(.queue-chip):not(.queue-link):not(.queue-mode-card):not(.queue-pick-add):not(.cp-chip):not(.cp-kpi--btn):not(.cp-linkish):not(.cp-starter-card):not(.cp-wizard__step):not(.cdr-kpi):not(.cdr-chip):not(.dir-link):not([class*="cai-"]):not([class*="cai-"] > button):not([class*="cai-"] > li > button) {
   font: inherit;
   cursor: pointer;
   color: var(--captain-btn-secondary-fg);
