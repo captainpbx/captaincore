@@ -40,6 +40,7 @@ return static function (ContainerConfigurator $container): void {
     $services->instanceof(\CaptainPbx\CaptainCore\Telephony\DialNumberReservation::class)->tag('captain.dial_number_reservation');
     $services->instanceof(\CaptainPbx\CaptainCore\Database\Audit\AuditSkipTables::class)->tag('captain.audit_skip_tables');
     $services->instanceof(DestinationCategoryProvider::class)->tag('captain.destination_category');
+    $services->instanceof(\CaptainPbx\CaptainCore\Destination\DestinationUsage::class)->tag('captain.destination_usage');
     $services->instanceof(FeatureCodeProvider::class)->tag('captain.feature_code_provider');
     $services->instanceof(DomainEventConsumer::class)->tag('captain.event_consumer');
     $services->instanceof(\CaptainPbx\CaptainCore\Asterisk\FeatureStateRehydrate::class)->tag('captain.feature_state_rehydrate');
