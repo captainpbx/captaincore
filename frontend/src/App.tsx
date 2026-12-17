@@ -811,7 +811,7 @@ function AppFrame({ onSessionKey }: { onSessionKey: (key: string) => void }) {
       collapsed={collapsed || railFit}
       navOpen={navOpen}
       onDismissNav={() => setNavOpen(false)}
-      brand={<BrandMark variant="full" />}
+      brand={<BrandMark variant="full" href="/systemwatch" />}
       headerStart={(
         <>
           <button

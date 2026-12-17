@@ -4,6 +4,7 @@ import {
   BRAND_CHANGE_EVENT,
   brandTitle,
   bundledLockupSrc,
+  bundledMarkSrc,
   isBundledLockupSrc,
   readBrandLogoUrl,
   readBrandName,
@@ -88,13 +89,15 @@ export function ThemeSwitcher({ onPersist, busy = false }: ThemeSwitcherProps) {
 type BrandMarkProps = {
   variant?: 'compact' | 'full';
   showTagline?: boolean;
+  href?: string;
 };
 
-export function BrandMark({ variant = 'compact', showTagline = false }: BrandMarkProps) {
+export function BrandMark({ variant = 'compact', showTagline = false, href }: BrandMarkProps) {
   const [name, setName] = useState(readBrandName);
   const [product, setProduct] = useState(readBrandProduct);
   const [tagline, setTagline] = useState(readBrandTagline);
   const [logo, setLogo] = useState(DEFAULT_LOCKUP);
+  const [mark, setMark] = useState(bundledMarkSrc);
 
   useEffect(() => {
     const sync = (): void => {
@@ -104,9 +107,11 @@ export function BrandMark({ variant = 'compact', showTagline = false }: BrandMar
       const next = readBrandLogoUrl();
       if (isRuntimeLogoSrc(next) && !isBundledLockupSrc(next)) {
         setLogo(next);
+        setMark(next);
         return;
       }
       setLogo(bundledLockupSrc());
+      setMark(bundledMarkSrc());
     };
     sync();
     window.addEventListener(BRAND_CHANGE_EVENT, sync);
@@ -122,9 +127,10 @@ export function BrandMark({ variant = 'compact', showTagline = false }: BrandMar
   const title = brandTitle(name, product);
   const lockup = logo.includes('logo-lockup');
 
-  return (
+  const body = (
     <div className={`brand brand-${variant}${lockup ? ' brand-lockup' : ''}`} aria-label={title}>
-      <img className="brand-logo-img" src={logo} alt={lockup ? title : ''} />
+      <img className="brand-logo-img brand-lockup-img" src={logo} alt={lockup ? title : ''} />
+      <img className="brand-logo-img brand-mark-img" src={mark} alt="" />
       {lockup ? null : (
         <div className="brand-wordmark">
           <strong className="brand-name">{name}</strong>
@@ -139,5 +145,13 @@ export function BrandMark({ variant = 'compact', showTagline = false }: BrandMar
         </div>
       )}
     </div>
+  );
+  if (!href) {
+    return body;
+  }
+  return (
+    <a className="brand-home" href={href}>
+      {body}
+    </a>
   );
 }
