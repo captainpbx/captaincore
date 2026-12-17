@@ -91,6 +91,7 @@ button.ax-page-back:hover {
 
 button.ax-btn,
 a.ax-btn,
+span.ax-btn,
 .app-main button.ax-btn {
   display: inline-flex;
   align-items: center;
@@ -114,6 +115,7 @@ a.ax-btn,
 
 button.ax-btn:hover:not(:disabled),
 a.ax-btn:hover,
+span.ax-btn:hover,
 .app-main button.ax-btn:hover:not(:disabled) {
   border-color: var(--captain-color-muted);
   background: color-mix(in srgb, var(--captain-color-text) 4%, var(--captain-btn-secondary-bg));
@@ -225,7 +227,10 @@ button.ax-linkbtn:hover,
   border-radius: 0;
 }
 
-.ax-page > .ax-panel + .ax-panel {
+/* Blocks that follow each other on a page or tab keep the same distance. */
+:is(.ax-page, .ax-page > form, .ax-page > div:not([class]), .ax-tab-panel)
+  > :is(.ax-panel, .ax-datatable, .ax-metrics, .ax-table-wrap)
+  + :is(.ax-panel, .ax-datatable, .ax-metrics, .ax-table-wrap, .ax-filterbar) {
   margin-top: var(--captain-space-4);
 }
 
@@ -492,6 +497,19 @@ button.ax-th__sort.is-active {
   background: var(--captain-color-danger-fill);
 }
 
+/* Inside a row, deleting is a quiet red word. */
+.ax-table td button.ax-btn-danger,
+.app-main .ax-table td button.ax-btn-danger {
+  border-color: transparent;
+  background: none;
+  color: var(--captain-color-danger-text);
+}
+
+.ax-table td button.ax-btn-danger:hover:not(:disabled),
+.app-main .ax-table td button.ax-btn-danger:hover:not(:disabled) {
+  background: var(--captain-color-danger-fill);
+}
+
 /* The buttons that end a form. In a dialog they stay in view. */
 .ax-form-foot {
   display: flex;
@@ -667,23 +685,13 @@ button.ax-page-btn.is-active,
   white-space: nowrap;
 }
 
-.ax-badge::first-letter {
+.ax-status > span {
+  display: inline-block;
+}
+
+.ax-badge::first-letter,
+.ax-status > span::first-letter {
   text-transform: uppercase;
-}
-
-.ax-badge-ok {
-  background: color-mix(in srgb, var(--captain-color-success) 14%, transparent);
-  color: var(--captain-color-success-text);
-}
-
-.ax-badge-warn {
-  background: color-mix(in srgb, var(--captain-color-warning) 16%, transparent);
-  color: var(--captain-color-warning-text);
-}
-
-.ax-badge-bad {
-  background: var(--captain-color-danger-fill);
-  color: var(--captain-color-danger-text);
 }
 
 .ax-status {
@@ -805,9 +813,27 @@ button.ax-page-btn.is-active,
   opacity: 1;
 }
 
+/* Two fields side by side where there is room for them. Anything bigger than one input takes the whole row. */
 .ax-fields {
   display: grid;
-  gap: var(--captain-space-4);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr));
+  align-items: start;
+  gap: var(--captain-space-4) 1.25rem;
+  max-width: 60rem;
+}
+
+.ax-fields > :not(.ax-field),
+.ax-fields > .is-wide,
+.ax-fields > .ax-field:has(textarea, table, ul, fieldset, audio, [role='radiogroup'], .ax-destination-picker, .ax-secret, .ax-fields) {
+  grid-column: 1 / -1;
+}
+
+.ax-form-grid > .ax-fields {
+  display: contents;
+}
+
+.ax-form-grid > :is(form, .ax-actions, p) {
+  grid-column: 1 / -1;
 }
 
 .ax-fields-compact,
@@ -891,6 +917,11 @@ button.ax-help:is(:hover, .is-open),
   color: var(--captain-color-muted);
   font-size: var(--captain-text-sm);
   line-height: 1.45;
+}
+
+.ax-panel > .ax-help-text,
+.ax-panel > .ax-alert {
+  margin-bottom: var(--captain-space-3);
 }
 
 .ax-toolbar {

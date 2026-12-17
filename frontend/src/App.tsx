@@ -127,7 +127,7 @@ const HOME_PATH = '/systemwatch';
 const LOGIN_PATH = '/login';
 
 /** Lists whose rows open at their own address, such as /extensions/{id}. */
-const RECORD_PAGES = ['/extensions', '/queues', '/trunks', '/ivr'];
+const RECORD_PAGES = ['/extensions', '/queues', '/trunks', '/ivr', '/tenants'];
 
 function isRecordPage(path: string, base: string): boolean {
   return path === base || path.startsWith(`${base}/`);
@@ -887,7 +887,7 @@ function AppFrame({ onSessionKey }: { onSessionKey: (key: string) => void }) {
             <Page title={t('tenant.switchingTitle')} lede={t('tenant.switchingLede')}>
               <p className="lede">{t('tenant.oneMoment')}</p>
             </Page>
-          ) : page === '/tenants' ? (
+          ) : isRecordPage(page, '/tenants') ? (
             <TenantsPage onChanged={() => void selectTenant(tenant?.id ?? '')} />
           ) : page === '/users/roles' ? (
             <RolesPage currentTenantId={tenant?.id ?? ''} platformAdmin={user.is_platform_admin} readOnly={user.platform_readonly === true} />

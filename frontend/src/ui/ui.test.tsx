@@ -52,7 +52,7 @@ describe('UI kit', () => {
       </Page>,
     );
     expect(screen.getByRole('heading', { name: 'Organizations' })).toBeInTheDocument();
-    expect(screen.getByText('active')).toHaveClass('ax-badge-ok');
+    expect(screen.getByText('active').parentElement).toHaveClass('ax-status', 'is-ok');
   });
 
   it('keeps the header account chip on the dark header', () => {

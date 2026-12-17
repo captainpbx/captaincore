@@ -10,7 +10,15 @@ export function Alert({ tone = 'info', children }: { tone?: Tone; children: Reac
   );
 }
 
-export function Badge({ tone = 'muted', children }: { tone?: 'muted' | 'ok' | 'warn' | 'bad'; children: ReactNode }) {
-  const cls = tone === 'muted' ? 'ax-badge' : `ax-badge ax-badge-${tone}`;
-  return <span className={cls}>{children}</span>;
+const STATUS = { ok: 'is-ok', warn: 'is-warn', bad: 'is-bad', muted: 'is-off' } as const;
+
+/** With a tone it is a status: a dot and a word. Without one it is a small gray tag. */
+export function Badge({ tone, children }: { tone?: keyof typeof STATUS; children: ReactNode }) {
+  return tone ? (
+    <span className={`ax-status ${STATUS[tone]}`}>
+      <span>{children}</span>
+    </span>
+  ) : (
+    <span className="ax-badge">{children}</span>
+  );
 }
