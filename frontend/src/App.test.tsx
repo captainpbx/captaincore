@@ -180,7 +180,7 @@ describe('Admin shell', () => {
       expect(screen.queryByText('Home')).not.toBeInTheDocument();
       const tenant = screen.getByLabelText('Organization');
       expect(tenant.closest('.ax-header')).not.toBeNull();
-      expect(tenant).toHaveDisplayValue('SYSTEM — platform');
+      expect(tenant).toHaveDisplayValue('SYSTEM (platform)');
       expect(screen.getByLabelText(/System time/i)).toBeInTheDocument();
       await waitFor(() => {
         expect(screen.queryByText(/Captain Watch is unavailable/i)).not.toBeInTheDocument();
