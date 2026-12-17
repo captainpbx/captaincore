@@ -2274,6 +2274,39 @@ button.ax-tab[aria-selected='true'],
   border: 0;
 }
 
+.ax-header .tenant-switcher {
+  width: 16rem;
+  max-width: 40vw;
+}
+
+.ax-header .tenant-switcher select {
+  width: 100%;
+  height: var(--captain-control-height);
+}
+
+@media (max-width: 1100px) {
+  .header-clock {
+    display: none;
+  }
+}
+
+@media (max-width: 800px) {
+  .header-sync-apply__btn {
+    width: var(--captain-control-height);
+    min-width: var(--captain-control-height);
+    padding: 0;
+    font-size: 0;
+  }
+
+  .header-sync-apply.is-pending .header-sync-apply__btn::after {
+    content: "";
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: var(--captain-radius-pill);
+    background: var(--captain-color-warning);
+  }
+}
+
 .ax-app.portal .ax-header-brand {
   width: var(--captain-portal-nav-width);
 }
