@@ -1,4 +1,5 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { IconMenu, IconPanelMove } from '../icons';
 
 export const OVERLAY_HOST_ID = 'ax-overlay-host';
 
@@ -147,5 +148,52 @@ export function AppLayout({
       </div>
       {dock}
     </div>
+  );
+}
+
+type ScreenSize = 'wide' | 'medium' | 'phone';
+
+/**
+ * The side menu at each screen size. Wide: the saved choice, full or icons only. Medium: icons
+ * only, and the full menu opens over the page. Phone: hidden until it is opened.
+ */
+export function useNavMenu(collapsed: boolean, onCollapse: (next: boolean) => void) {
+  const [size, setSize] = useState<ScreenSize>('wide');
+  const [over, setOver] = useState(false);
+
+  useEffect(() => {
+    const phone = window.matchMedia('(max-width: 800px)');
+    const medium = window.matchMedia('(max-width: 1100px) and (min-width: 801px)');
+    const apply = (): void => {
+      setSize(phone.matches ? 'phone' : medium.matches ? 'medium' : 'wide');
+      setOver(false);
+    };
+    apply();
+    phone.addEventListener('change', apply);
+    medium.addEventListener('change', apply);
+    return () => {
+      phone.removeEventListener('change', apply);
+      medium.removeEventListener('change', apply);
+    };
+  }, []);
+
+  const open = size === 'wide' ? !collapsed : over;
+  return {
+    phone: size === 'phone',
+    open,
+    navOpen: size !== 'wide' && over,
+    railOnly: size !== 'phone' && !open,
+    show: () => setOver(true),
+    close: () => setOver(false),
+    toggle: () => (size === 'wide' ? onCollapse(!collapsed) : setOver(!over)),
+  };
+}
+
+export function NavToggle({ menu, openLabel, closeLabel }: { menu: ReturnType<typeof useNavMenu>; openLabel: string; closeLabel: string }) {
+  const label = menu.open ? closeLabel : openLabel;
+  return (
+    <button type="button" className="ax-nav-toggle ax-icon-btn ax-view-ok" aria-expanded={menu.open} aria-label={label} title={label} onClick={menu.toggle}>
+      {menu.phone ? <IconMenu closes={menu.open} /> : <IconPanelMove opens={!menu.open} />}
+    </button>
   );
 }

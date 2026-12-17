@@ -12,7 +12,7 @@ export { Drawer } from './Drawer';
 export { FormSection, RecordForm } from './FormSection';
 export { SecretInput } from './SecretInput';
 export { SaveBar } from './SaveBar';
-export { AppHeader, AppLayout, SideNav, overlayHost, OVERLAY_HOST_ID, type SideNavGroup, type SideNavItem } from './shell';
+export { AppHeader, AppLayout, NavToggle, SideNav, useNavMenu, overlayHost, OVERLAY_HOST_ID, type SideNavGroup, type SideNavItem } from './shell';
 export { Button, type ButtonVariant } from './Button';
 export { ViewOnlyProvider, useViewOnly } from './viewOnly';
 export { Table, CellTitle, CellSub, type TableColumn, type TableRow } from './Table';

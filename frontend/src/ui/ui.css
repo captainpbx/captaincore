@@ -3543,8 +3543,36 @@ button.ax-toast-dismiss:hover,
 }
 
 .ax-nav-toggle svg {
-  width: 1.125rem;
-  height: 1.125rem;
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+.ax-nav-toggle:hover {
+  background: var(--captain-color-sunken);
+}
+
+@media (min-width: 801px) and (max-width: 1100px) {
+  .ax-app.is-nav-open .ax-app-body {
+    padding-left: var(--captain-nav-rail);
+  }
+
+  .ax-app.is-nav-open .ax-nav {
+    position: fixed;
+    z-index: 30;
+    top: var(--captain-header-height);
+    bottom: 0;
+    left: 0;
+    box-shadow: var(--captain-shadow);
+  }
+
+  .ax-app.is-nav-open .ax-nav-scrim {
+    display: block;
+    position: fixed;
+    inset: var(--captain-header-height) 0 0 0;
+    z-index: 25;
+    border: 0;
+    background: rgb(13 27 42 / 40%);
+  }
 }
 
 @media (max-width: 800px) {

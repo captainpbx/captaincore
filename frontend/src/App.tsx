@@ -70,12 +70,12 @@ import { AppFooter } from '@captaincore/Footer';
 import { HeaderClock } from '@captaincore/HeaderClock';
 import { HeaderSyncApply } from '@captaincore/HeaderSyncApply';
 import { NotificationBell } from '@captaincore/NotificationBell';
-import { IconPanel, iconForCategory, iconForPath } from '@captaincore/icons';
+import { iconForCategory, iconForPath } from '@captaincore/icons';
 import { UserProfile } from '@captaincore/UserProfile';
 import { applyBrand, applyPreferenceBag } from '@captaincore/theme';
 import { api, axFetch, resetSessionLostGuard, SESSION_LOST_EVENT, sessionSurface, type NavCategory, type NavItem, type Tenant } from '@captaincore/api';
 import { applyGtag } from '@captaincore/gtag';
-import { ToastProvider, Page, BootSplash, ViewOnlyProvider, AppLayout, SideNav, type SideNavGroup } from '@captaincore/ui';
+import { ToastProvider, Page, BootSplash, ViewOnlyProvider, AppLayout, NavToggle, SideNav, useNavMenu, type SideNavGroup } from '@captaincore/ui';
 import { I18nProvider, useT } from '@captaincore/i18n';
 
 type MfaSession = { state: 'ok' | 'pending' | 'enroll'; enabled: boolean };
@@ -215,8 +215,7 @@ function AppFrame({ onSessionKey }: { onSessionKey: (key: string) => void }) {
   const [tenantContextReady, setTenantContextReady] = useState(false);
   const [selectable, setSelectable] = useState<Tenant[]>([]);
   const [collapsed, setCollapsed] = useState(false);
-  const [navOpen, setNavOpen] = useState(false);
-  const [railFit, setRailFit] = useState(false);
+  const menu = useNavMenu(collapsed, persistCollapsed);
   const [openCats, setOpenCats] = useState<string[]>([]);
   const [switching, setSwitching] = useState(false);
   const [systemTimezone, setSystemTimezone] = useState('UTC');
@@ -607,14 +606,6 @@ function AppFrame({ onSessionKey }: { onSessionKey: (key: string) => void }) {
     setOpenCats((prev) => (prev.includes(id) ? prev.filter((c) => c !== id) : [...prev, id]));
   }
 
-  useEffect(() => {
-    const mq = window.matchMedia('(max-width: 1100px) and (min-width: 801px)');
-    const apply = (): void => setRailFit(mq.matches);
-    apply();
-    mq.addEventListener('change', apply);
-    return () => mq.removeEventListener('change', apply);
-  }, []);
-
   function persistCollapsed(next: boolean): void {
     setCollapsed(next);
     void api('PUT', '/api/v1/auth/preferences', { sidebar_collapsed: next });
@@ -806,7 +797,7 @@ function AppFrame({ onSessionKey }: { onSessionKey: (key: string) => void }) {
         icon: <ItemIcon />,
         active,
         onSelect: () => {
-          setNavOpen(false);
+          menu.close();
           goTo(item.path);
         },
       };
@@ -818,27 +809,13 @@ function AppFrame({ onSessionKey }: { onSessionKey: (key: string) => void }) {
     <ViewOnlyProvider value={user.platform_readonly === true}>
     <AppLayout
       className={`app-frame${switching ? ' is-switching-tenant' : ''}${inTenant ? ' is-tenant-view' : ' is-system-view'}${user.platform_readonly ? ' is-platform-readonly' : ''}`}
-      collapsed={collapsed || railFit}
-      navOpen={navOpen}
-      onDismissNav={() => setNavOpen(false)}
+      collapsed={menu.railOnly}
+      navOpen={menu.navOpen}
+      onDismissNav={menu.close}
       brand={<BrandMark variant="full" href="/systemwatch" onNavigate={(path) => goTo(path)} />}
       headerStart={(
         <>
-          <button
-            type="button"
-            className="ax-nav-toggle ax-icon-btn ax-view-ok"
-            aria-expanded={!collapsed}
-            aria-label={collapsed ? t('nav.expand') : t('nav.collapse')}
-            onClick={() => {
-              if (window.matchMedia('(max-width: 800px)').matches) {
-                setNavOpen((open) => !open);
-                return;
-              }
-              persistCollapsed(!collapsed);
-            }}
-          >
-            <IconPanel />
-          </button>
+          <NavToggle menu={menu} openLabel={t('nav.expand')} closeLabel={t('nav.collapse')} />
         </>
       )}
       headerEnd={(
@@ -874,7 +851,7 @@ function AppFrame({ onSessionKey }: { onSessionKey: (key: string) => void }) {
         </>
       )}
       banner={user.platform_readonly ? <p className="view-only-banner" role="status">{t('banner.viewOnly')}</p> : null}
-      nav={<SideNav label={t('nav.primary')} groups={navGroups} collapsed={collapsed || railFit} />}
+      nav={<SideNav label={t('nav.primary')} groups={navGroups} collapsed={menu.railOnly} />}
       footer={<AppFooter />}
     >
       <div key={tenant?.id ?? 'system'}>
