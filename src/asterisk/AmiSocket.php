@@ -47,8 +47,28 @@ final class AmiSocket
         stream_set_timeout($stream, 5);
         $this->stream = $stream;
         $this->buffer = '';
-        // Banner: Asterisk Call Manager/…
-        $this->readFrame(2.0);
+        $this->skipBanner(2.0);
+    }
+
+    /** "Asterisk Call Manager/…" is one line without a blank line after it, so it is not a frame. */
+    private function skipBanner(float $timeoutSeconds): void
+    {
+        $deadline = microtime(true) + $timeoutSeconds;
+        while (($end = strpos($this->buffer, "\r\n")) === false) {
+            $left = $deadline - microtime(true);
+            $read = [$this->stream];
+            $write = $except = null;
+            if ($left <= 0 || !@stream_select($read, $write, $except, (int) $left, (int) (($left - (int) $left) * 1_000_000))) {
+                return;
+            }
+            $chunk = fread($this->stream, 8192);
+            if ($chunk === false || $chunk === '') {
+                $this->close();
+                throw new RuntimeException('AMI connection closed');
+            }
+            $this->buffer .= $chunk;
+        }
+        $this->buffer = substr($this->buffer, $end + 2);
     }
 
     /**
