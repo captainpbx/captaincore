@@ -3,6 +3,7 @@
  * Do not copy these components into module trees. Re-brand via `--captain-*` tokens.
  */
 export { Page, usePageLoading } from './Page';
+export { AppHeader, AppLayout, SideNav, overlayHost, OVERLAY_HOST_ID, type SideNavGroup, type SideNavItem } from './shell';
 export { Button, type ButtonVariant } from './Button';
 export { ViewOnlyProvider, useViewOnly } from './viewOnly';
 export { Table, CellTitle, CellSub, type TableColumn, type TableRow } from './Table';

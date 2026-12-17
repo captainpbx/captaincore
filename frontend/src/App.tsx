@@ -70,12 +70,12 @@ import { AppFooter } from '@captaincore/Footer';
 import { HeaderClock } from '@captaincore/HeaderClock';
 import { HeaderSyncApply } from '@captaincore/HeaderSyncApply';
 import { NotificationBell } from '@captaincore/NotificationBell';
-import { IconNavCollapse, iconForCategory, iconForPath } from '@captaincore/icons';
+import { IconNavCollapse, iconForPath } from '@captaincore/icons';
 import { UserProfile } from '@captaincore/UserProfile';
 import { applyBrand, applyPreferenceBag } from '@captaincore/theme';
 import { api, axFetch, resetSessionLostGuard, SESSION_LOST_EVENT, sessionSurface, type NavCategory, type NavItem, type Tenant } from '@captaincore/api';
 import { applyGtag } from '@captaincore/gtag';
-import { ToastProvider, Page, BootSplash, ViewOnlyProvider } from '@captaincore/ui';
+import { ToastProvider, Page, BootSplash, ViewOnlyProvider, AppLayout, SideNav, type SideNavGroup } from '@captaincore/ui';
 import { I18nProvider, useT } from '@captaincore/i18n';
 
 type MfaSession = { state: 'ok' | 'pending' | 'enroll'; enabled: boolean };
@@ -208,6 +208,8 @@ function AppFrame({ onSessionKey }: { onSessionKey: (key: string) => void }) {
   const [tenantContextReady, setTenantContextReady] = useState(false);
   const [selectable, setSelectable] = useState<Tenant[]>([]);
   const [collapsed, setCollapsed] = useState(false);
+  const [navOpen, setNavOpen] = useState(false);
+  const [railFit, setRailFit] = useState(false);
   const [openCats, setOpenCats] = useState<string[]>([]);
   const [switching, setSwitching] = useState(false);
   const [systemTimezone, setSystemTimezone] = useState('UTC');
@@ -596,6 +598,14 @@ function AppFrame({ onSessionKey }: { onSessionKey: (key: string) => void }) {
     setOpenCats((prev) => (prev.includes(id) ? prev.filter((c) => c !== id) : [...prev, id]));
   }
 
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 1100px) and (min-width: 801px)');
+    const apply = (): void => setRailFit(mq.matches);
+    apply();
+    mq.addEventListener('change', apply);
+    return () => mq.removeEventListener('change', apply);
+  }, []);
+
   function persistCollapsed(next: boolean): void {
     setCollapsed(next);
     void api('PUT', '/api/v1/auth/preferences', { sidebar_collapsed: next });
@@ -772,19 +782,56 @@ function AppFrame({ onSessionKey }: { onSessionKey: (key: string) => void }) {
   const singleTenantLabel =
     !user.is_platform_admin && selectable.length === 1 ? (tenant ?? selectable[0]) : null;
 
+  const navGroups: SideNavGroup[] = groups.map((cat) => ({
+    id: cat.id,
+    label: cat.id === 'home' ? undefined : cat.label,
+    open: cat.id === 'home' || openCats.includes(cat.id),
+    onToggle: cat.id === 'home' ? undefined : () => toggleCategory(cat.id),
+    items: cat.items.map((item) => {
+      const ItemIcon = iconForPath(item.path, item.id);
+      const active = page === item.path || ((item.path === '/queues' || item.path === '/trunks') && page.startsWith(`${item.path}/`));
+      return {
+        id: item.id,
+        label: item.label,
+        icon: <ItemIcon />,
+        active,
+        onSelect: () => {
+          setNavOpen(false);
+          goTo(item.path);
+        },
+      };
+    }),
+  }));
+
   return (
     <ToastProvider>
     <ViewOnlyProvider value={user.platform_readonly === true}>
-    <div className={`app-frame${switching ? ' is-switching-tenant' : ''}${inTenant ? ' is-tenant-view' : ' is-system-view'}${user.platform_readonly ? ' is-platform-readonly' : ''}`}>
-      <header className="top-header">
-        <div className="top-header-brand">
-          <BrandMark variant="full" />
-        </div>
-        <div className="session-slot">
-          <HeaderSyncApply user={user} page={page} />
+    <AppLayout
+      className={`app-frame${switching ? ' is-switching-tenant' : ''}${inTenant ? ' is-tenant-view' : ' is-system-view'}${user.platform_readonly ? ' is-platform-readonly' : ''}`}
+      collapsed={collapsed || railFit}
+      navOpen={navOpen}
+      onDismissNav={() => setNavOpen(false)}
+      brand={<BrandMark variant="full" />}
+      headerStart={(
+        <>
+          <button
+            type="button"
+            className="ax-icon-btn ax-view-ok"
+            aria-expanded={!collapsed}
+            aria-label={collapsed ? t('nav.expand') : t('nav.collapse')}
+            onClick={() => {
+              if (window.matchMedia('(max-width: 800px)').matches) {
+                setNavOpen((open) => !open);
+                return;
+              }
+              persistCollapsed(!collapsed);
+            }}
+          >
+            <IconNavCollapse collapsed={collapsed || railFit} />
+          </button>
           {showTenantSwitcher ? (
             <label className={`tenant-switcher${switching ? ' is-busy' : ''}`}>
-              <span className="tenant-switcher-label">{inTenant ? t('tenant.label') : t('tenant.view')}</span>
+              <span className="visually-hidden">{inTenant ? t('tenant.label') : t('tenant.view')}</span>
               <select
                 aria-label={t('tenant.label')}
                 aria-busy={switching}
@@ -803,94 +850,24 @@ function AppFrame({ onSessionKey }: { onSessionKey: (key: string) => void }) {
             </label>
           ) : singleTenantLabel ? (
             <div className="tenant-switcher tenant-switcher--static" aria-label={t('tenant.label')}>
-              <span className="tenant-switcher-label">{t('tenant.label')}</span>
               <span className="tenant-switcher-name">{singleTenantLabel.name}</span>
             </div>
           ) : null}
+        </>
+      )}
+      headerEnd={(
+        <>
+          <HeaderSyncApply user={user} page={page} />
           <HeaderClock timezone={systemTimezone} />
           <NotificationBell onGo={goTo} />
           <UserProfile user={user} tenant={tenant} onLogout={() => void logout()} />
-        </div>
-      </header>
-      {user.platform_readonly ? <p className="view-only-banner" role="status">{t('banner.viewOnly')}</p> : null}
-
-      <div className="app-body" data-nav-side="left">
-        <aside className={`side-nav${collapsed ? ' is-collapsed' : ''}`} aria-label={t('nav.primary')}>
-          <div className="side-nav-tools">
-            <button
-              type="button"
-              className="side-nav-collapse"
-              aria-expanded={!collapsed}
-              aria-label={collapsed ? t('nav.expand') : t('nav.collapse')}
-              onClick={() => persistCollapsed(!collapsed)}
-            >
-              <IconNavCollapse className="side-nav-collapse-icon" collapsed={collapsed} />
-            </button>
-          </div>
-          {groups.map((cat) => {
-            if (cat.id === 'home') {
-              return (
-                <ul key={cat.id} className="side-nav-home">
-                  {cat.items.map((item) => {
-                    const ItemIcon = iconForPath(item.path, item.id);
-                    return (
-                      <li key={item.id}>
-                        <button
-                          type="button"
-                          className={`menu-item${page === item.path || ((item.path === '/queues' || item.path === '/trunks') && page.startsWith(`${item.path}/`)) ? ' is-active' : ''}`}
-                          onClick={() => goTo(item.path)}
-                          title={item.label}
-                        >
-                          <ItemIcon className="side-nav-icon" />
-                          <span>{item.label}</span>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              );
-            }
-            const CatIcon = iconForCategory(cat.id);
-            const open = openCats.includes(cat.id);
-            return (
-              <section key={cat.id} className={`side-nav-group${open ? ' is-open' : ''}`}>
-                <h2>
-                  <button
-                    type="button"
-                    className="side-nav-acc"
-                    aria-expanded={open}
-                    onClick={() => toggleCategory(cat.id)}
-                    title={cat.label}
-                  >
-                    <CatIcon className="side-nav-icon" />
-                    <span>{cat.label}</span>
-                  </button>
-                </h2>
-                {open ? (
-                  <ul className="side-nav-sub">
-                    {cat.items.map((item) => {
-                      const ItemIcon = iconForPath(item.path, item.id);
-                      return (
-                        <li key={item.id}>
-                          <button
-                            type="button"
-                            className={`menu-item${page === item.path || ((item.path === '/queues' || item.path === '/trunks') && page.startsWith(`${item.path}/`)) ? ' is-active' : ''}`}
-                            onClick={() => goTo(item.path)}
-                            title={item.label}
-                          >
-                            <ItemIcon className="side-nav-icon" />
-                            <span>{item.label}</span>
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                ) : null}
-              </section>
-            );
-          })}
-        </aside>
-        <main className="app-main" key={tenant?.id ?? 'system'}>
+        </>
+      )}
+      banner={user.platform_readonly ? <p className="view-only-banner" role="status">{t('banner.viewOnly')}</p> : null}
+      nav={<SideNav label={t('nav.primary')} groups={navGroups} collapsed={collapsed || railFit} />}
+      footer={<AppFooter />}
+    >
+      <div key={tenant?.id ?? 'system'}>
           <OnboardingFirewallNag
             active={user.is_platform_admin && !inTenant}
             onOpenSetup={() => goTo('/setup')}
@@ -1015,10 +992,8 @@ function AppFrame({ onSessionKey }: { onSessionKey: (key: string) => void }) {
           ) : (
             <SystemWatchPage tenantId={tenant?.id ?? ''} onGo={goTo} />
           )}
-        </main>
       </div>
-      <AppFooter />
-    </div>
+    </AppLayout>
     </ViewOnlyProvider>
     </ToastProvider>
   );
