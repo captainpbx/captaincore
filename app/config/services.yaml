@@ -449,6 +449,40 @@ services:
     CaptainPbx\CaptainCore\Ops\SystemAgent:
         alias: CaptainPbx\CaptainCore\Ops\UnixSystemAgent
 
+    # A rehearsal holds back every call to the outside while it runs.
+    CaptainPbx\CaptainCore\Importing\Rehearsal\RehearsalApplyState:
+        decorates: CaptainPbx\CaptainCore\Config\ApplyState
+        arguments:
+            $inner: '@.inner'
+    CaptainPbx\CaptainCore\Importing\Rehearsal\RehearsalAmiClient:
+        decorates: CaptainPbx\CaptainCore\Asterisk\AmiClient
+        arguments:
+            $inner: '@.inner'
+    CaptainPbx\CaptainCore\Importing\Rehearsal\RehearsalMailer:
+        decorates: CaptainPbx\CaptainCore\Mail\Mailer
+        arguments:
+            $inner: '@.inner'
+    CaptainPbx\CaptainCore\Importing\Rehearsal\RehearsalSystemAgent:
+        decorates: CaptainPbx\CaptainCore\Ops\SystemAgent
+        arguments:
+            $inner: '@.inner'
+    CaptainPbx\CaptainCore\Importing\Rehearsal\RehearsalJobQueue:
+        decorates: CaptainPbx\CaptainCore\Jobs\JobQueue
+        arguments:
+            $inner: '@.inner'
+    CaptainPbx\CaptainCore\Importing\Rehearsal\RehearsalPresenceTelephony:
+        decorates: CaptainPbx\CaptainCore\Presence\PresenceTelephony
+        arguments:
+            $inner: '@.inner'
+    CaptainPbx\CaptainCore\Importing\Rehearsal\RehearsalPresenceBus:
+        decorates: CaptainPbx\CaptainCore\Presence\PresenceBus
+        arguments:
+            $inner: '@.inner'
+    CaptainPbx\CaptainCore\Importing\Rehearsal\RehearsalSharedStore:
+        decorates: CaptainPbx\CaptainCore\Cache\SharedStore
+        arguments:
+            $inner: '@.inner'
+
     CaptainPbx\CaptainCore\Geoip\FilesystemMmdbGeoIpLookup:
         arguments:
             $databaseDir: '%captain.geoip_dir%'

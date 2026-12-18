@@ -10,6 +10,9 @@ services:
         alias: CaptainPbx\Modules\ApiTokens\Service\DatabaseApiTokenDirectory
     CaptainPbx\CaptainCore\Jobs\JobQueue:
         alias: CaptainPbx\CaptainCore\Jobs\MemoryJobQueue
+    # Tests read the queue by its own name: the interface is wrapped by the rehearsal guard.
+    CaptainPbx\CaptainCore\Jobs\MemoryJobQueue:
+        public: true
 
     # Tests: no live Asterisk/Redis Streams - MemoryAmiEventBus + FakeAmi.
     CaptainPbx\CaptainCore\Asterisk\AmiClient:

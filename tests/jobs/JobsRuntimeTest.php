@@ -7,7 +7,6 @@ namespace CaptainPbx\Tests\Jobs;
 use CaptainPbx\Tests\Support\ApiTestCase;
 use CaptainPbx\CaptainCore\Jobs\DueScanner;
 use CaptainPbx\CaptainCore\Jobs\JobExecutor;
-use CaptainPbx\CaptainCore\Jobs\JobQueue;
 use CaptainPbx\CaptainCore\Jobs\MemoryJobQueue;
 
 final class JobsRuntimeTest extends ApiTestCase
@@ -15,7 +14,7 @@ final class JobsRuntimeTest extends ApiTestCase
     public function testScanEnqueuesAndExecutorRecordsStatus(): void
     {
         $this->createPlatformAdmin();
-        $queue = static::getContainer()->get(JobQueue::class);
+        $queue = static::getContainer()->get(MemoryJobQueue::class);
         self::assertInstanceOf(MemoryJobQueue::class, $queue);
         $queue->clear();
 
@@ -62,7 +61,7 @@ final class JobsRuntimeTest extends ApiTestCase
     public function testSkipIfRunningDoesNotStartASecondHandler(): void
     {
         $this->createPlatformAdmin();
-        $queue = static::getContainer()->get(JobQueue::class);
+        $queue = static::getContainer()->get(MemoryJobQueue::class);
         self::assertInstanceOf(MemoryJobQueue::class, $queue);
         $queue->clear();
         $firstScan = static::getContainer()->get(DueScanner::class)->scan();

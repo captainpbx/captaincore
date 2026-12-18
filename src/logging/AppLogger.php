@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CaptainPbx\CaptainCore\Logging;
 
 use CaptainPbx\CaptainCore\Http\RequestIdSubscriber;
+use CaptainPbx\CaptainCore\Importing\Rehearsal;
 use CaptainPbx\CaptainCore\Security\AuthSession;
 use CaptainPbx\CaptainCore\Tenancy\CurrentTenant;
 use Symfony\Component\HttpFoundation\RequestStack;
@@ -16,6 +17,7 @@ final class AppLogger
         private readonly AuthSession $session,
         private readonly CurrentTenant $tenant,
         private readonly string $path,
+        private readonly ?Rehearsal $rehearsal = null,
     ) {
     }
 
@@ -68,7 +70,7 @@ final class AppLogger
             'action' => $action,
             'message' => $message,
             'context' => $this->redact($context),
-        ], JSON_UNESCAPED_SLASHES);
+        ] + ($this->rehearsal?->active() ? ['rehearsal' => true] : []), JSON_UNESCAPED_SLASHES);
         if ($line === false) {
             return;
         }
