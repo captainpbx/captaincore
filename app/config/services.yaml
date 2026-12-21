@@ -153,6 +153,7 @@ services:
         arguments:
             $providers: !tagged_iterator captain.config_provider
             $outputDirectory: '%env(CAPTAIN_ASTERISK_DIR)%'
+            $overlays: !tagged_iterator captain.config_overlay
 
     CaptainPbx\CaptainCore\Dialplan\DialplanManager:
         arguments:

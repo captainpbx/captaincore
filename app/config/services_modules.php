@@ -35,6 +35,7 @@ return static function (ContainerConfigurator $container): void {
         ->bind('string $captaincoreI18nDir', $root . '/i18n');
 
     $services->instanceof(ConfigProvider::class)->tag('captain.config_provider');
+    $services->instanceof(\CaptainPbx\CaptainCore\Config\ConfigOverlay::class)->tag('captain.config_overlay');
     $services->instanceof(DialplanProvider::class)->tag('captain.dialplan_provider');
     $services->instanceof(\CaptainPbx\CaptainCore\Dialplan\InternalDialInclude::class)->tag('captain.internal_dial_include');
     $services->instanceof(\CaptainPbx\CaptainCore\Telephony\DialNumberReservation::class)->tag('captain.dial_number_reservation');

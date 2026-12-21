@@ -17,7 +17,8 @@ interface AsteriskOperations
     /**
      * Run Sync & Apply outside an HTTP request.
      *
+     * @param bool $keepFirewall leave the firewall alone unless the sound ports changed
      * @return array<string, mixed>
      */
-    public function applyFromCli(): array;
+    public function applyFromCli(bool $keepFirewall = false): array;
 }

@@ -19,15 +19,18 @@ import pwd
 import re
 import shlex
 import shutil
+import signal
 import socket
 import struct
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -105,6 +108,7 @@ VERBS = {
     "certs.acme.renew",
     "certs.nginx.acme_webroot",
     "media.convert",
+    "asterisk.custom.check",
     "import.ssh.test",
     "import.ssh.login",
     "import.ssh.pull_files",
@@ -3384,6 +3388,197 @@ def _chown_asterisk(path: Path) -> None:
         return
 
 
+# Own settings (Captain Forge). Each stock file gets one include line per position:
+# "general" goes straight after [general], where Asterisk keeps the first value it reads,
+# "end" goes last, where a later section adds to or replaces an earlier one.
+ASTERISK_ETC = Path(os.environ.get("CAPTAIN_ASTERISK_ETC", "/etc/asterisk"))
+ASTERISK_GEN = _DATA_ROOT / "asterisk"
+ASTERISK_CHECK = _DATA_ROOT / "asterisk-check"
+ASTERISK_BIN = "/usr/sbin/asterisk"
+CUSTOM_INCLUDES = {
+    "pjsip": ("end",),
+    "rtp": ("general",),
+    "queues": ("general", "end"),
+    "voicemail": ("end",),
+    "musiconhold": ("end",),
+    "features": ("end",),
+    "confbridge": ("end",),
+    "res_parking": ("end",),
+    "logger": ("end",),
+    "udptl": ("end",),
+    "indications": ("general", "end"),
+    "acl": ("end",),
+}
+
+
+def custom_include_text(text: str, name: str, gen: Path) -> str:
+    """Return the file with its include lines, unchanged when they are already there."""
+    for place in CUSTOM_INCLUDES[name]:
+        suffix = "_custom_general.conf" if place == "general" else "_custom.conf"
+        line = f'#tryinclude "{gen}/{name}{suffix}"'
+        if line in text.splitlines():
+            continue
+        if place == "end":
+            text = text.rstrip("\n") + "\n\n" + line + "\n"
+            continue
+        text, found = re.subn(r"(?m)^(\[general\][^\n]*)$", lambda m: m.group(1) + "\n" + line, text, count=1)
+        if not found:
+            text = "[general]\n" + line + "\n\n" + text
+    return text
+
+
+def ensure_custom_includes(etc: Path, gen: Path) -> list[str]:
+    """Add missing include lines. Returns the files that had to change."""
+    changed: list[str] = []
+    for name in CUSTOM_INCLUDES:
+        path = etc / f"{name}.conf"
+        if path.is_symlink() or not path.is_file():
+            continue
+        before = path.read_text(errors="surrogateescape")
+        after = custom_include_text(before, name, gen)
+        if after == before:
+            continue
+        stat = path.stat()
+        tmp = path.with_name(path.name + ".captain-new")
+        tmp.write_text(after, errors="surrogateescape")
+        os.chmod(tmp, stat.st_mode & 0o777)
+        if os.geteuid() == 0:
+            os.chown(tmp, stat.st_uid, stat.st_gid)
+        os.replace(tmp, path)
+        changed.append(name)
+    return changed
+
+
+def prepare_check_copy(root: Path, staged: Path) -> Path:
+    etc = root / "etc"
+    gen = root / "gen"
+    for sub in ("etc", "gen", "run", "log", "spool", "var", "var/keys"):
+        (root / sub).mkdir()
+    for src in ASTERISK_ETC.glob("*.conf"):
+        if src.is_file() and not src.is_symlink():
+            text = src.read_text(errors="surrogateescape").replace(str(ASTERISK_GEN) + "/", str(gen) + "/")
+            (etc / src.name).write_text(text, errors="surrogateescape")
+    for src in staged.glob("*.conf"):
+        if src.is_file() and not src.is_symlink():
+            text = src.read_text(errors="surrogateescape").replace(str(ASTERISK_GEN) + "/", str(gen) + "/")
+            (gen / src.name).write_text(text, errors="surrogateescape")
+    ensure_custom_includes(etc, gen)
+    (etc / "logger.conf").write_text(
+        "[general]\ndateformat=%s\n[logfiles]\ncheck => notice,warning,error\n"
+    )
+    (etc / "asterisk.conf").write_text(
+        "[directories]\n"
+        f"astetcdir => {etc}\n"
+        "astmoddir => /usr/lib/asterisk/modules\n"
+        f"astvarlibdir => {root}/var\nastdbdir => {root}/var\nastkeydir => {root}/var\n"
+        "astdatadir => /var/lib/asterisk\n"
+        f"astagidir => {root}/var\nastspooldir => {root}/spool\n"
+        f"astrundir => {root}/run\nastlogdir => {root}/log\nastsbindir => /usr/sbin\n"
+        "[options]\nlanguageprefix = yes\n"
+    )
+    for path in [root, *root.rglob("*")]:
+        _chown_asterisk(path)
+    return etc / "asterisk.conf"
+
+
+CHECK_LINE_RE = re.compile(r"^\[[^\]]*\]\s+(ERROR|WARNING)\[\d+\](?:\[[^\]]*\])?\s+(\S+?):\s+(.*)$")
+
+
+def run_check_copy(root: Path, conf: Path) -> dict:
+    """Start one private Asterisk: own folders, no network, not root."""
+    argv = ["/usr/bin/unshare", "-n", "--", "/usr/bin/setpriv", "--reuid=asterisk", "--regid=asterisk",
+            "--init-groups", ASTERISK_BIN, "-C", str(conf)]
+    proc = subprocess.Popen(argv + ["-f"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, cwd=str(root), start_new_session=True)
+
+    def cli(command: str, wait: float) -> str:
+        try:
+            done = subprocess.run([ASTERISK_BIN, "-C", str(conf), "-rx", command],
+                                  capture_output=True, text=True, timeout=wait, check=False)
+        except subprocess.TimeoutExpired:
+            return ""
+        return done.stdout
+
+    booted = False
+    endpoints: list[str] = []
+    try:
+        deadline = time.monotonic() + 20
+        sock = root / "run" / "asterisk.ctl"
+        while time.monotonic() < deadline and proc.poll() is None:
+            if sock.exists() and "fully booted" in cli("core waitfullybooted", 15).lower():
+                booted = True
+                break
+            time.sleep(0.1)
+        if booted:
+            for line in cli("pjsip show endpoints", 10).splitlines():
+                found = re.match(r"^\s*Endpoint:\s+([^\s<][^\s/]*)", line)
+                if found:
+                    endpoints.append(found.group(1))
+            cli("core stop now", 5)
+    finally:
+        try:
+            proc.wait(5)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait(5)
+    messages: list[tuple[str, str, str]] = []
+    log_file = root / "log" / "check"
+    if log_file.is_file():
+        for raw in log_file.read_text(errors="replace").splitlines():
+            hit = CHECK_LINE_RE.match(raw)
+            if hit:
+                text = hit.group(3).replace(str(root) + "/gen/", "").replace(str(root) + "/etc/", "").replace(str(root), "")
+                messages.append((hit.group(1), hit.group(2), text))
+    return {"booted": booted, "endpoints": sorted(set(endpoints)), "messages": messages}
+
+
+def handle_asterisk_custom_check(req_id: str) -> dict:
+    """Load the staged config in a private Asterisk and report what got worse.
+
+    PHP writes two sets: base (without the change) and next (with it). Only the
+    difference between both runs counts, so old noise never blocks a change.
+    """
+    base = ASTERISK_CHECK / "base"
+    nxt = ASTERISK_CHECK / "next"
+    if DRY_RUN:
+        return {"id": req_id, "ok": True, "message": "checked (dry-run)", "started": True,
+                "lost": [], "errors": [], "warnings": [], "phones": 0}
+    if not (base / "pjsip_captain.conf").is_file() or not (nxt / "pjsip_captain.conf").is_file():
+        return {"id": req_id, "ok": False, "error": "nothing to check"}
+    added = ensure_custom_includes(ASTERISK_ETC, ASTERISK_GEN)
+    work = Path(tempfile.mkdtemp(prefix="captain-check-", dir="/var/tmp"))
+    try:
+        os.chmod(work, 0o711)
+        plan = {}
+        for name, staged in (("base", base), ("next", nxt)):
+            root = work / name
+            root.mkdir(mode=0o700)
+            plan[name] = (root, prepare_check_copy(root, staged))
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            jobs = {name: pool.submit(run_check_copy, *args) for name, args in plan.items()}
+            result = {name: job.result() for name, job in jobs.items()}
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    before, after = result["base"], result["next"]
+    known = {(level, text) for level, _src, text in before["messages"]}
+    fresh: dict[str, list[str]] = {"ERROR": [], "WARNING": []}
+    for level, _src, text in after["messages"]:
+        if (level, text) not in known and text not in fresh[level]:
+            fresh[level].append(text[:400])
+    return {
+        "id": req_id,
+        "ok": True,
+        "message": "checked",
+        "base_started": before["booted"],
+        "started": after["booted"],
+        "lost": sorted(set(before["endpoints"]) - set(after["endpoints"]))[:50],
+        "errors": fresh["ERROR"][:30],
+        "warnings": fresh["WARNING"][:30],
+        "phones": len(after["endpoints"]),
+        "includes_added": added,
+    }
+
+
 def handle_voicemail_greeting_publish(req: dict, req_id: str) -> dict:
     """Copy a converted WAV from tenant datadir into the Asterisk mailbox spool."""
     src = Path(str(req.get("src") or "").strip())
@@ -3876,6 +4071,12 @@ def handle(req: dict) -> dict:
     if verb.startswith("certs."):
         return handle_certs(verb, req, req_id)
 
+    if verb == "asterisk.custom.check":
+        try:
+            return handle_asterisk_custom_check(req_id)
+        except OSError as exc:
+            return {"id": req_id, "ok": False, "error": str(exc)}
+
     if verb == "media.convert":
         return handle_media_convert(req, req_id)
 
@@ -4067,6 +4268,13 @@ def serve() -> int:
         pass
     os.chmod(str(path), 0o660)
     sock.listen(16)
+    if not DRY_RUN:
+        try:
+            added = ensure_custom_includes(ASTERISK_ETC, ASTERISK_GEN)
+            if added:
+                log("own settings include lines added: " + ", ".join(added))
+        except OSError as exc:
+            log(f"own settings include lines failed: {exc}")
     log(f"listening on {path} dry_run={int(DRY_RUN)}")
     while True:
         conn, _ = sock.accept()

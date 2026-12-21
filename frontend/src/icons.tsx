@@ -494,6 +494,21 @@ export function IconCaptainAi(props: IconProps) {
   );
 }
 
+/** An anvil. */
+export function IconForge(props: IconProps) {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true" {...props}>
+      <path
+        d="M8 6h13v2.5a5 5 0 0 1-5 5h-1V16h2.5a1 1 0 0 1 1 1v2h-11v-2a1 1 0 0 1 1-1H11v-2.6C9.2 12.9 8 11.2 8 9.5V6ZM8 8H3a5 5 0 0 0 5 4"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 export function IconShield(props: IconProps) {
   return (
     <Icon {...props}>
@@ -684,6 +699,7 @@ export function iconForPath(path: string, itemId?: string): (props: IconProps) =
   if (path.startsWith('/calling-policy')) return IconCallingPolicy;
   if (path.startsWith('/inbound') || path.startsWith('/outbound') || path.startsWith('/announcements')) return IconCalls;
   if (path.startsWith('/captain-import')) return IconSystem;
+  if (path.startsWith('/captain-forge')) return IconForge;
   if (path.startsWith('/captain-ai') || path.startsWith('/captain-ai-tenant')) return IconCaptainAi;
   if (path.startsWith('/captain-shield') || path.startsWith('/asterisk')) return IconShield;
   if (path.startsWith('/webrtc')) return IconHeadset;
@@ -699,6 +715,7 @@ export function iconForCategory(id: string): (props: IconProps) => ReactNode {
   if (id === 'routes') return IconGlobe;
   if (id === 'people' || id === 'directory') return IconContacts;
   if (id === 'captain-ai') return IconCaptainAi;
+  if (id === 'captain-forge') return IconForge;
   if (id === 'apps' || id === 'engage') return IconApps;
   if (id === 'insights') return IconReports;
   if (id === 'platform') return IconSettings;

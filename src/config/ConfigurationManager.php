@@ -9,10 +9,14 @@ namespace CaptainPbx\CaptainCore\Config;
  */
 final class ConfigurationManager
 {
-    /** @param iterable<ConfigProvider> $providers */
+    /**
+     * @param iterable<ConfigProvider> $providers
+     * @param iterable<ConfigOverlay> $overlays
+     */
     public function __construct(
         private readonly iterable $providers,
         private readonly string $outputDirectory,
+        private readonly iterable $overlays = [],
     ) {
     }
 
@@ -25,6 +29,24 @@ final class ConfigurationManager
      * @return list<ConfigFragment>
      */
     public function generate(): array
+    {
+        $fragments = $this->generateBase();
+        $extra = [];
+        foreach ($this->overlays as $overlay) {
+            foreach ($overlay->overlay($fragments) as $fragment) {
+                $extra[] = $fragment;
+            }
+        }
+
+        return [...$fragments, ...$extra];
+    }
+
+    /**
+     * Provider output only, without overlays.
+     *
+     * @return list<ConfigFragment>
+     */
+    public function generateBase(): array
     {
         $fragments = [];
         foreach ($this->providers as $provider) {
@@ -60,7 +82,17 @@ final class ConfigurationManager
     {
         $fragments = $this->generate();
         $this->validate($fragments);
-        $dir = rtrim($this->outputDirectory, '/');
+
+        return $this->write($this->outputDirectory, $fragments);
+    }
+
+    /**
+     * @param list<ConfigFragment> $fragments
+     * @return array{status: string, files: list<string>, directory: string}
+     */
+    public function write(string $directory, array $fragments): array
+    {
+        $dir = rtrim($directory, '/');
         if (!is_dir($dir) && !mkdir($dir, 0750, true) && !is_dir($dir)) {
             throw new \RuntimeException('Cannot create Asterisk generate dir');
         }

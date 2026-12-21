@@ -189,8 +189,18 @@ final class FakeAmiClient implements AmiClient
     /** @var array<string, string> */
     public array $endpointStates = [];
 
+    /** The next read is the last one that still lists the phones. */
+    public bool $loseEndpointsAfterRead = false;
+
     public function endpointStates(): array
     {
+        if ($this->loseEndpointsAfterRead) {
+            $states = $this->endpointStates;
+            $this->endpointStates = [];
+
+            return $states;
+        }
+
         return $this->endpointStates;
     }
 

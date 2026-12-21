@@ -165,7 +165,8 @@ final class PjsipObjectInventory
             return '';
         }
         $parts = [];
-        foreach (glob($dir . '/pjsip*_captain.conf') ?: [] as $path) {
+        $files = [...(glob($dir . '/pjsip*_captain.conf') ?: []), $dir . '/pjsip_custom.conf'];
+        foreach ($files as $path) {
             if (!is_file($path)) {
                 continue;
             }

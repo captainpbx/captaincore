@@ -31,7 +31,7 @@ final class CaptainCoreBootstrapTest extends WebTestCase
         self::assertSame('captain', $data['runtime_user']);
         self::assertTrue($data['module_loading']);
         self::assertSame([
-            'apitokens', 'asterisk', 'audit', 'auth', 'bulk', 'businesshours', 'callingpolicy', 'captainai', 'captaincode', 'captainconnect', 'captainimport', 'captainremind', 'captainshield', 'captainsystem', 'cdr', 'certs', 'conferences', 'core', 'devices', 'directory', 'endpointwatch', 'extensions', 'featurecodes', 'groups', 'inbound', 'ivr', 'logs', 'moh', 'onboarding', 'outbound', 'paging', 'parking', 'portal', 'queuecommand', 'queuereports', 'queues', 'recordings', 'ringgroups', 'settings', 'sounds', 'system', 'systemwatch', 'tenants', 'trunks', 'users', 'vault', 'voicemail', 'webrtc',
+            'apitokens', 'asterisk', 'audit', 'auth', 'bulk', 'businesshours', 'callingpolicy', 'captainai', 'captaincode', 'captainconnect', 'captainforge', 'captainimport', 'captainremind', 'captainshield', 'captainsystem', 'cdr', 'certs', 'conferences', 'core', 'devices', 'directory', 'endpointwatch', 'extensions', 'featurecodes', 'groups', 'inbound', 'ivr', 'logs', 'moh', 'onboarding', 'outbound', 'paging', 'parking', 'portal', 'queuecommand', 'queuereports', 'queues', 'recordings', 'ringgroups', 'settings', 'sounds', 'system', 'systemwatch', 'tenants', 'trunks', 'users', 'vault', 'voicemail', 'webrtc',
         ], $data['modules_booted']);
         self::assertTrue($data['security']['csrf']);
         self::assertSame('argon2id', $data['security']['password_algo']);
@@ -49,6 +49,6 @@ final class CaptainCoreBootstrapTest extends WebTestCase
         self::assertContains('certs', $data['modules_discovered']);
         self::assertContains('webrtc', $data['modules_discovered']);
         self::assertContains('endpointwatch', $data['modules_discovered']);
-        self::assertCount(48, $data['modules_discovered']);
+        self::assertCount(50, $data['modules_discovered']);
     }
 }

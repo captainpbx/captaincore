@@ -12,6 +12,7 @@ import { DirectoryPage } from '@modules/directory/frontend/DirectoryPage';
 import { ExtensionsPage } from '@modules/extensions/frontend/ExtensionsPage';
 import { AsteriskUsersPage } from '@modules/asterisk/frontend/AsteriskUsersPage';
 import { GlobalSipPage } from '@modules/asterisk/frontend/GlobalSipPage';
+import { AsteriskConfigPage } from '@modules/captainforge/frontend/AsteriskConfigPage';
 import { WebrtcPage } from '@modules/webrtc/frontend/WebrtcPage';
 import { CdrPage } from '@modules/cdr/frontend/CdrPage';
 import { CdrReportsPage } from '@modules/cdr/frontend/CdrReportsPage';
@@ -882,6 +883,8 @@ function AppFrame({ onSessionKey }: { onSessionKey: (key: string) => void }) {
             <WebrtcPage />
           ) : page === '/asterisk/users' ? (
             <AsteriskUsersPage />
+          ) : page === '/captain-forge/config' ? (
+            <AsteriskConfigPage />
           ) : page === '/call-analytics' || page === '/cdr' ? (
             <CdrPage />
           ) : page === '/cdr/reports' ? (

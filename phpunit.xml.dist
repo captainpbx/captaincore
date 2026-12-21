@@ -57,6 +57,7 @@
         <testsuite name="Conferences"><directory>../captainpbx-modules/conferences/tests</directory></testsuite>
         <testsuite name="Paging"><directory>../captainpbx-modules/paging/tests</directory></testsuite>
         <testsuite name="Certs"><directory>../captainpbx-modules/certs/tests</directory></testsuite>
+        <testsuite name="CaptainForge"><directory>../captainpbx-modules/captainforge/tests</directory></testsuite>
         <testsuite name="Voicemail"><directory>../captainpbx-modules/voicemail/tests</directory></testsuite>
         <testsuite name="Portal"><directory>../captainpbx-modules/portal/tests</directory></testsuite>
         <testsuite name="Directory"><directory>../captainpbx-modules/directory/tests</directory></testsuite>

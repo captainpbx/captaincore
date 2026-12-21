@@ -601,6 +601,10 @@ final class SocketAmiClient implements AmiClient
             'module reload app_voicemail.so',
             'module reload res_rtp_asterisk.so',
             'module reload features',
+            'module reload logger',
+            'module reload udptl',
+            'module reload indications',
+            'module reload acl',
             'dialplan reload',
         ], 8.0);
     }
