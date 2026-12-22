@@ -3427,7 +3427,24 @@ def custom_include_text(text: str, name: str, gen: Path) -> str:
         text, found = re.subn(r"(?m)^(\[general\][^\n]*)$", lambda m: m.group(1) + "\n" + line, text, count=1)
         if not found:
             text = "[general]\n" + line + "\n\n" + text
-    return text
+    return rtp_range_first(text, gen) if name == "rtp" else text
+
+
+def rtp_range_first(text: str, gen: Path) -> str:
+    """Load the RTP range of Global SIP before the default range in the file.
+
+    Asterisk keeps the first value here. Older files had the defaults first, so
+    the firewall followed a new range and Asterisk did not.
+    """
+    lines = text.splitlines()
+    own = f'#tryinclude "{gen}/rtp_custom_general.conf"'
+    ours = f'#tryinclude "{gen}/rtp_captain.conf"'
+    fixed = [i for i, row in enumerate(lines) if re.match(r"\s*rtp(start|end)\s*=", row)]
+    if own not in lines or ours not in lines or not fixed or lines.index(ours) < fixed[0]:
+        return text
+    lines.remove(ours)
+    lines.insert(lines.index(own) + 1, ours)
+    return "\n".join(lines) + "\n"
 
 
 def ensure_custom_includes(etc: Path, gen: Path) -> list[str]:

@@ -32,6 +32,13 @@ with tempfile.TemporaryDirectory() as root:
     assert (etc / "indications.conf").read_text().startswith('[general]\n#tryinclude "/gen/indications_custom_general.conf"')
     assert (etc / "real").read_text() == "[general]\n"
     assert ns["ensure_custom_includes"](etc, gen) == []
+    # The range of Global SIP must come before the default range: the first value wins.
+    ours = '#tryinclude "/gen/rtp_captain.conf"'
+    (etc / "rtp.conf").write_text("[general]\nrtpstart=10000\nrtpend=20000\nstrictrtp=yes\n" + ours + "\n")
+    assert ns["ensure_custom_includes"](etc, gen) == ["rtp"]
+    lines = (etc / "rtp.conf").read_text().splitlines()
+    assert lines == ["[general]", '#tryinclude "/gen/rtp_custom_general.conf"', ours, "rtpstart=10000", "rtpend=20000", "strictrtp=yes"], lines
+    assert ns["ensure_custom_includes"](etc, gen) == []
 print("ok")
 PY;
         $proc = proc_open(['/usr/bin/python3', '-c', $script, $agent], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
