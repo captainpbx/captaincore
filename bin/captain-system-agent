@@ -927,6 +927,93 @@ def refresh_threat() -> str:
     return f"threat synced count={len(ips)}"
 
 
+SSH_FAILED = re.compile(r"Failed \S+ for (?:invalid user\s+)?(?:\S+\s+)?from ((?:\d{1,3}\.){3}\d{1,3}) port (\d+)")
+SSH_INVALID = re.compile(r"Invalid user\s+(?:\S+\s+)?from ((?:\d{1,3}\.){3}\d{1,3}) port (\d+)")
+SIP_SOURCE = re.compile(r"failed for '((?:\d{1,3}\.){3}\d{1,3}):|RemoteAddress=\"IPV4/\w+/((?:\d{1,3}\.){3}\d{1,3})/")
+SIP_MARKERS = (
+    "failed to authenticate",
+    "wrong password",
+    "no matching endpoint found",
+    "challengeresponsefailed",
+    "invalidaccountid",
+    "failedacl",
+    "security_event",
+)
+
+
+def asterisk_line_time(line: str, now: float) -> float | None:
+    """Seconds since epoch for an Asterisk log line, or None when it carries no time."""
+    m = re.match(r"\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})", line)
+    try:
+        if m:
+            return time.mktime(time.strptime(m.group(1), "%Y-%m-%d %H:%M:%S"))
+        m = re.match(r"\[([A-Z][a-z]{2} +\d{1,2} \d{2}:\d{2}:\d{2})", line)
+        if not m:
+            return None
+        year = time.localtime(now).tm_year
+        at = time.mktime(time.strptime(f"{year} {m.group(1)}", "%Y %b %d %H:%M:%S"))
+        # Lines have no year: one from late December read in January belongs to last year.
+        if at > now + 86400:
+            at = time.mktime(time.strptime(f"{year - 1} {m.group(1)}", "%Y %b %d %H:%M:%S"))
+        return at
+    except ValueError:
+        return None
+
+
+def count_ids_failures(ssh_text: str, ast_text: str, since: float, now: float) -> list[dict]:
+    """One row per source and jail, with how many failed attempts it made since the last poll."""
+    counts: dict[tuple[str, str], int] = {}
+
+    def add(ip: str, jail: str) -> None:
+        if not valid_cidr(ip) or ip.startswith("127.") or ip.startswith("0."):
+            return
+        counts[(ip, jail)] = counts.get((ip, jail), 0) + 1
+
+    # One attempt writes several lines (Invalid user, PAM, Failed password). Every
+    # Failed line is one try; Invalid user counts only when no Failed line follows it.
+    failed: set[tuple[str, str]] = set()
+    invalid: set[tuple[str, str]] = set()
+    for line in ssh_text.splitlines():
+        m = SSH_FAILED.search(line)
+        if m:
+            failed.add((m.group(1), m.group(2)))
+            add(m.group(1), "ssh")
+            continue
+        m = SSH_INVALID.search(line)
+        if m:
+            invalid.add((m.group(1), m.group(2)))
+    for ip, _port in invalid - failed:
+        add(ip, "ssh")
+
+    # The same request shows up in several log files and on more than one line,
+    # and file tails are read again on every poll: count each request once, once.
+    seen: set[tuple] = set()
+    for line in ast_text.splitlines():
+        low = line.lower()
+        if not any(m in low for m in SIP_MARKERS):
+            continue
+        at = asterisk_line_time(line, now)
+        if at is not None and at < since:
+            continue
+        m = SIP_SOURCE.search(line)
+        if m:
+            ip = m.group(1) or m.group(2)
+        else:
+            found = re.findall(r"\b(?:(?:\d{1,3}\.){3}\d{1,3})\b", line)
+            if not found:
+                continue
+            ip = found[-1]
+        callid = re.search(r"callid: ([^)\s]+)", line)
+        method = re.search(r"Request '(\w+)'", line)
+        key = (ip, method.group(1) if method else "", callid.group(1)) if callid else (ip, re.sub(r"^\[[^\]]*\]\s*", "", line))
+        if key in seen:
+            continue
+        seen.add(key)
+        add(ip, "sip_auth")
+    stamp = datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return [{"ip": ip, "jail": jail, "count": n, "at": stamp} for (ip, jail), n in counts.items()]
+
+
 def poll_ids_failures() -> str:
     """Collect recent sshd + Asterisk auth failures into ids/detected.json for PHP IDS."""
     ids_dir = Path("/var/lib/captainpbx/captainshield/ids")
@@ -948,15 +1035,11 @@ def poll_ids_failures() -> str:
         )
         return "ids.poll dry-run"
 
-    failures: list[dict] = []
-    ip_re = re.compile(r"\b(?:(?:\d{1,3}\.){3}\d{1,3})\b")
-
-    def add(ip: str, jail: str) -> None:
-        if not valid_cidr(ip):
-            return
-        if ip.startswith("127.") or ip.startswith("0."):
-            return
-        failures.append({"ip": ip, "jail": jail, "at": utc_now()})
+    now = time.time()
+    try:
+        since_at = datetime.strptime(since, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+    except ValueError:
+        since_at = now - 120
 
     code, out = run(
         [
@@ -980,15 +1063,7 @@ def poll_ids_failures() -> str:
             ["journalctl", "_COMM=sshd", "--since", since, "-o", "cat", "--no-pager"],
             timeout=15,
         )
-    for line in (out or "").splitlines():
-        low = line.lower()
-        if (
-            "failed password" in low
-            or "invalid user" in low
-            or "authentication failure" in low
-        ):
-            for ip in ip_re.findall(line):
-                add(ip, "ssh")
+    ssh_text = out or ""
 
     code, out = run(
         ["journalctl", "-u", "asterisk", "--since", since, "-o", "cat", "--no-pager"],
@@ -1006,31 +1081,7 @@ def poll_ids_failures() -> str:
                 ast_text += "\n" + data
             except OSError:
                 pass
-    sip_markers = (
-        "failed to authenticate",
-        "wrong password",
-        "no matching endpoint found",
-        "failed to authenticate device",
-        "challengeresponsefailed",
-        "invalidaccountid",
-        "failedacl",
-        "security_event",
-    )
-    for line in ast_text.splitlines():
-        low = line.lower()
-        if any(m in low for m in sip_markers):
-            found = ip_re.findall(line)
-            if found:
-                add(found[-1], "sip_auth")
-
-    seen: set[tuple[str, str]] = set()
-    uniq: list[dict] = []
-    for row in failures:
-        key = (row["ip"], row["jail"])
-        if key in seen:
-            continue
-        seen.add(key)
-        uniq.append(row)
+    uniq = count_ids_failures(ssh_text, ast_text, since_at, now)
 
     detected_path.write_text(
         json.dumps(
@@ -1041,8 +1092,8 @@ def poll_ids_failures() -> str:
         encoding="utf-8",
     )
     detected_path.chmod(0o644)
-    cursor_path.write_text(json.dumps({"since": utc_now()}, indent=2) + "\n", encoding="utf-8")
-    return f"ids.poll failures={len(uniq)}"
+    cursor_path.write_text(json.dumps({"since": datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}, indent=2) + "\n", encoding="utf-8")
+    return f"ids.poll sources={len(uniq)} failures={sum(r['count'] for r in uniq)}"
 
 
 def network_desired_path() -> Path:
