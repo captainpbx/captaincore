@@ -99,6 +99,10 @@ final class ConfigurationManager
         $written = [];
         foreach ($fragments as $fragment) {
             $target = $dir . '/' . $fragment->filename;
+            $folder = dirname($target);
+            if (!is_dir($folder) && !mkdir($folder, 0755, true) && !is_dir($folder)) {
+                throw new \RuntimeException('Cannot create ' . $folder);
+            }
             $tmp = $target . '.tmp';
             if (file_put_contents($tmp, $fragment->contents) === false) {
                 throw new \RuntimeException('Failed to write ' . $fragment->filename);

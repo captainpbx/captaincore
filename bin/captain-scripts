@@ -1,0 +1,870 @@
+#!/usr/bin/env python3
+"""Runs the AGI scripts of Captain Forge for Asterisk.
+
+Asterisk never starts a script itself. It connects here (FastAGI), and this service runs the
+script as its own limited user, or passes the call on to another server. Every request a script
+makes is checked against a short list first, and a script that takes too long is stopped.
+
+systemd owns both sockets (captain-scripts.socket) and closes everything a script does not need
+(captain-scripts.service):
+  127.0.0.1:4573                 calls from Asterisk
+  /run/captain-scripts.sock      "Try it" and the last runs, for the web app only
+"""
+from __future__ import annotations
+
+import collections
+import ipaddress
+import json
+import os
+import re
+import resource
+import select
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+LIVE_FILE = os.environ.get("CAPTAIN_SCRIPTS_FILE", "/run/captain-scripts-live/scripts.json")
+INTERPRETERS = {
+    "python": "/usr/bin/python3",
+    "php": "/usr/bin/php",
+    "shell": "/bin/bash",
+    "perl": "/usr/bin/perl",
+    "node": "/usr/bin/node",
+}
+MAX_CALLS = 60
+MAX_CALL_SECONDS = 600
+MAX_COMMANDS = 5000
+MAX_LINE = 8192
+MAX_REPLY = 65536
+KEEP_RUNS = 20
+VALUE_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,39}$")
+OUR_NAMES = ("CAPTAIN", "AGI", "ASTERISK", "DIAL", "SIP", "PJSIP", "BRIDGE", "BLIND", "ATTENDED", "FORWARD", "TRANSFER",
+             "GOTO", "GOSUB", "ARG", "MACRO", "TIMEOUT", "TOUCH", "MIXMONITOR", "MONITOR", "QUEUE", "RING", "ALERT")
+READABLE = re.compile(
+    r"^(?:CALLERID\((?:num|name|number|all|dnid|ani)\)|CHANNEL\((?:language|state|linkedid|uniqueid|name)\)|EPOCH)$", re.I
+)
+PLAY_APPS = {"playback", "background", "wait", "saydigits", "saynumber", "sayalpha", "sayphonetic", "sayunixtime",
+             "answer", "progress", "ringing", "playtones", "stopplaytones", "noop", "verbose"}
+
+
+class Refused(Exception):
+    """A request a script may not make."""
+
+
+class Failed(Exception):
+    """The step did not work. The message is shown to the author."""
+
+
+class HungUp(Exception):
+    """The caller is gone."""
+
+
+# ---------------------------------------------------------------- the list of allowed requests
+
+def split_command(line: str) -> list[str]:
+    """Split an AGI line the way Asterisk does: spaces, double quotes, backslash."""
+    words, word, quoted, started, i = [], [], False, False, 0
+    while i < len(line):
+        c = line[i]
+        if c == "\\" and i + 1 < len(line):
+            i += 1
+            word.append(line[i])
+            started = True
+        elif c == '"':
+            quoted = not quoted
+            started = True
+        elif c in " \t" and not quoted:
+            if started:
+                words.append("".join(word))
+            word, started = [], False
+        else:
+            word.append(c)
+            started = True
+        i += 1
+    if started:
+        words.append("".join(word))
+    return words
+
+
+def quote(value: str) -> str:
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def clean(value: object, limit: int = 255) -> str:
+    """Text that is safe to keep in a channel variable and to use in dialplan later."""
+    text = str(value)
+    text = re.sub(r"[\x00-\x1f\x7f]+", " ", text).replace("${", "").replace("$[", "")
+    return text.replace('"', "").replace("\\", "").strip()[:limit]
+
+
+def value_name(name: str) -> bool:
+    return VALUE_NAME.match(name) is not None and not name.upper().startswith(OUR_NAMES)
+
+
+def sound_name(name: str) -> bool:
+    return name == "" or (re.match(r"^[A-Za-z0-9_][A-Za-z0-9_./&-]*$", name) is not None and ".." not in name and "&/" not in name)
+
+
+def check_command(line: str) -> list[str]:
+    """Return the words of an allowed request, or raise Refused with the reason."""
+    words = split_command(line)
+    if not words:
+        raise Refused("empty request")
+    upper = [w.upper() for w in words]
+    first, two = upper[0], " ".join(upper[:2])
+    if two == "GET FULL":
+        # GET FULL VARIABLE works out an expression. Only a plain name is let through.
+        inner = re.match(r"^\$\{([^{}]+)\}$", words[3]) if len(words) == 4 and upper[2] == "VARIABLE" else None
+        if inner and (VALUE_NAME.match(inner.group(1)) or READABLE.match(inner.group(1))):
+            return words
+        raise Refused("only a plain variable can be read")
+    if "${" in line or "$[" in line:
+        raise Refused("dialplan expressions are not allowed in a script")
+    if first in ("ANSWER", "HANGUP", "NOOP", "VERBOSE"):
+        if first == "HANGUP" and len(words) > 1:
+            raise Refused("a script can only hang up its own call")
+        return words
+    if two in ("CHANNEL STATUS", "SET AUTOHANGUP", "SET MUSIC", "SET CALLERID", "SEND TEXT", "SEND IMAGE",
+               "RECEIVE CHAR", "RECEIVE TEXT"):
+        if two in ("CHANNEL STATUS",) and len(words) > 2:
+            raise Refused("a script can only see its own call")
+        if two == "SEND IMAGE":
+            raise Refused("SEND IMAGE is not allowed")
+        return words
+    if two == "WAIT FOR":
+        return words
+    if two in ("STREAM FILE", "GET DATA", "GET OPTION"):
+        if len(words) < 3 or not sound_name(words[2]):
+            raise Refused("use the name of a sound, such as vm-password, not a path")
+        return words
+    if " ".join(upper[:3]) == "CONTROL STREAM FILE":
+        if len(words) < 4 or not sound_name(words[3]):
+            raise Refused("use the name of a sound, such as vm-password, not a path")
+        return words
+    if first == "SAY":
+        return words
+    if two == "GET VARIABLE":
+        if len(words) == 3 and (VALUE_NAME.match(words[2]) or READABLE.match(words[2])):
+            return words
+        raise Refused("this value cannot be read by a script")
+    if two == "SET VARIABLE":
+        if len(words) == 4 and (value_name(words[2]) or re.match(r"^CALLERID\((?:name|num)\)$", words[2], re.I)):
+            return words
+        raise Refused("this variable cannot be set by a script")
+    if first == "EXEC" and len(words) > 1:
+        app = words[1].lower()
+        if app in PLAY_APPS:
+            if app in ("playback", "background") and not sound_name(words[2].split(",")[0] if len(words) > 2 else ""):
+                raise Refused("use the name of a sound, such as vm-password, not a path")
+            return words
+        raise Refused(f"starting {words[1]} is not allowed. Let the script give an answer and route on it in the IVR")
+    raise Refused(f"{' '.join(words[:2])} is not allowed")
+
+
+# ---------------------------------------------------------------- who is on the other end
+
+class Phone:
+    """A live call: Asterisk on the other end of the socket."""
+
+    live = True
+
+    def __init__(self, conn: socket.socket) -> None:
+        self.conn = conn
+        self.buffer = b""
+        self.gone = False
+
+    def fileno(self) -> int:
+        return self.conn.fileno()
+
+    def line(self, wait: float) -> str:
+        end = time.monotonic() + wait
+        while b"\n" not in self.buffer:
+            self.conn.settimeout(max(0.05, end - time.monotonic()))
+            try:
+                chunk = self.conn.recv(4096)
+            except (TimeoutError, socket.timeout) as exc:
+                raise HungUp("no reply from Asterisk") from exc
+            except OSError as exc:
+                raise HungUp("the call ended") from exc
+            if not chunk:
+                self.gone = True
+                raise HungUp("the call ended")
+            self.buffer += chunk
+            if len(self.buffer) > MAX_REPLY:
+                raise HungUp("too much text from Asterisk")
+        raw, self.buffer = self.buffer.split(b"\n", 1)
+        return raw.decode("utf-8", "replace").rstrip("\r")
+
+    def noticed_hangup(self) -> bool:
+        """Read what Asterisk sent on its own. It says HANGUP when the caller leaves."""
+        try:
+            self.conn.settimeout(0.05)
+            chunk = self.conn.recv(4096)
+        except (TimeoutError, socket.timeout):
+            return self.gone
+        except OSError:
+            chunk = b""
+        if not chunk:
+            self.gone = True
+            return True
+        self.buffer += chunk
+        while self.buffer.startswith(b"HANGUP"):
+            self.gone = True
+            self.buffer = self.buffer.split(b"\n", 1)[1] if b"\n" in self.buffer else b""
+        return self.gone
+
+    def ask(self, command: str) -> str:
+        """Send one request and return the whole reply."""
+        try:
+            self.conn.settimeout(10)
+            self.conn.sendall(command.encode("utf-8", "replace") + b"\n")
+        except OSError as exc:
+            raise HungUp("the call ended") from exc
+        reply = self.line(MAX_CALL_SECONDS)
+        while reply == "HANGUP":
+            self.gone = True
+            reply = self.line(5)
+        if reply.startswith("520-"):
+            rows = [reply]
+            while not rows[-1].startswith("520 "):
+                rows.append(self.line(5))
+            reply = "\n".join(rows)
+        return reply
+
+
+class Pretend:
+    """A call that does not exist, for "Try it"."""
+
+    live = False
+    gone = False
+
+    def __init__(self, digits: str, values: dict[str, str], log: "Log") -> None:
+        self.digits = digits
+        self.values = values
+        self.log = log
+
+    def ask(self, command: str) -> str:
+        words = split_command(command)
+        upper = [w.upper() for w in words]
+        two = " ".join(upper[:2])
+        if two == "SET VARIABLE":
+            self.values[words[2]] = words[3]
+            return "200 result=1"
+        if two in ("GET VARIABLE", "GET FULL"):
+            name = words[-1].removeprefix("${").removesuffix("}")
+            known = self.values.get(name)
+            return "200 result=0" if known is None else f"200 result=1 ({known})"
+        if two == "GET DATA":
+            most = int(words[4]) if len(words) > 4 and words[4].isdigit() else 1024
+            head, sep, tail = self.digits.partition("#")
+            if len(head) > most:
+                taken, self.digits = head[:most], self.digits[most:]
+            else:
+                taken, self.digits = head, tail if sep else ""
+            return f"200 result={taken}" + ("" if sep or len(taken) == most else " (timeout)")
+        if two == "WAIT FOR" or two == "GET OPTION":
+            key, self.digits = self.digits[:1], self.digits[1:]
+            return f"200 result={ord(key) if key else 0}" + (" endpos=0" if two == "GET OPTION" else "")
+        if two == "CHANNEL STATUS":
+            return "200 result=6"
+        return "200 result=0" + (" endpos=0" if two in ("STREAM FILE", "CONTROL STREAM") else "")
+
+
+class Log:
+    def __init__(self) -> None:
+        self.start = time.monotonic()
+        self.rows: list[dict] = []
+
+    def add(self, kind: str, text: str) -> None:
+        if len(self.rows) < 60:
+            self.rows.append({"ms": self.ms(), "kind": kind, "text": clean_log(text)})
+
+    def ms(self) -> int:
+        return int((time.monotonic() - self.start) * 1000)
+
+
+def clean_log(text: str) -> str:
+    return re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", " ", text)[:600]
+
+
+# ---------------------------------------------------------------- one step in one call
+
+class Run:
+    def __init__(self, item: dict, phone, env: dict[str, str], log: Log) -> None:
+        self.item = item
+        self.settings = item.get("settings") or {}
+        self.phone = phone
+        self.env = env
+        self.log = log
+        self.result = ""
+        self.refused = 0
+        self.left = float(min(120, max(1, int(item.get("limit") or 10))))
+        self.end = time.monotonic() + MAX_CALL_SECONDS
+
+    # -- talking to the call
+
+    def ask(self, command: str) -> str:
+        reply = self.phone.ask(command)
+        if self.phone.gone or reply.startswith("511"):
+            raise HungUp("the call ended")
+        return reply
+
+    def get(self, name: str) -> str:
+        found = re.match(r"^200 result=1 \((.*)\)$", self.ask(f"GET VARIABLE {name}"), re.S)
+        return found.group(1) if found else ""
+
+    def set(self, name: str, value: object) -> None:
+        self.ask(f"SET VARIABLE {name} {quote(clean(value))}")
+
+    def request(self, line: str) -> str:
+        """One request of a script: check it, pass it on, return the reply."""
+        try:
+            words = check_command(line)
+        except Refused as exc:
+            self.refused += 1
+            self.log.add("refused", f"{line}: {exc}")
+            return "510 Invalid or unknown command"
+        upper = [w.upper() for w in words[:3]]
+        if upper[:2] == ["SET", "VARIABLE"] and words[2] == "RESULT":
+            self.result = words[3]
+            self.log.add("result", words[3])
+            return "200 result=1"
+        self.log.add("request", line)
+        return self.phone.ask(line)
+
+    # -- the kinds of steps
+
+    def run(self) -> None:
+        way = self.item.get("way")
+        if way == "web":
+            self.result = self.web(str(self.settings.get("url") or ""))
+        elif way == "digits":
+            self.result = self.ask_number()
+        elif way == "code":
+            self.code()
+        elif way == "remote":
+            self.remote()
+        else:
+            raise Failed("This script has no known kind.")
+
+    def fill(self, address: str) -> str:
+        """Put values into a web address. They are encoded, so they cannot change where it goes."""
+        known = {
+            "caller": lambda: re.sub(r"[^0-9+*#]", "", self.env.get("agi_callerid", "")),
+            "caller_name": lambda: "" if self.env.get("agi_calleridname") == "unknown" else self.env.get("agi_calleridname", ""),
+            "dialed": lambda: self.env.get("agi_dnid", "").replace("unknown", ""),
+            "organization": lambda: self.get("CAPTAIN_TENANT_SLUG"),
+            "call_id": lambda: self.env.get("agi_uniqueid", ""),
+            "result": lambda: self.get("CAPTAIN_STEP_BEFORE"),
+        }
+
+        def one(match: re.Match) -> str:
+            name = match.group(1)
+            return urllib.parse.quote(known[name]() if name in known else self.get(name), safe="")
+
+        return re.sub(r"\{([a-z][A-Za-z0-9_]{0,39})\}", one, address)
+
+    def web(self, address: str) -> str:
+        url = self.fill(address)
+        parts = urllib.parse.urlsplit(url)
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            raise Failed("The web address must start with https:// or http://.")
+        not_here(parts.hostname)
+        headers = {"User-Agent": "CaptainPBX", "Accept": "application/json, text/plain;q=0.9, */*;q=0.5"}
+        name = str(self.settings.get("key_name") or "").strip()
+        if name and self.item.get("secret"):
+            headers[name] = str(self.item["secret"])
+        self.log.add("request", f"GET {url}")
+        started = time.monotonic()
+        try:
+            request = urllib.request.Request(url, headers=headers)
+            with OPENER.open(request, timeout=max(0.5, self.left)) as answer:
+                body = read_slowly(answer, started + self.left)
+        except urllib.error.HTTPError as exc:
+            raise Failed(f"The web system answered with error {exc.code}.") from exc
+        except TimeoutError as exc:
+            raise Failed("The web system took too long.") from exc
+        except (urllib.error.URLError, OSError, ValueError) as exc:
+            reason = getattr(exc, "reason", exc)
+            if isinstance(reason, TimeoutError):
+                raise Failed("The web system took too long.") from exc
+            raise Failed(f"The web system could not be reached: {reason}") from exc
+        finally:
+            self.left -= time.monotonic() - started
+        text = body.decode("utf-8", "replace").strip()
+        self.log.add("reply", text[:400] or "(empty)")
+        return self.read_answer(text)
+
+    def read_answer(self, text: str) -> str:
+        field = str(self.settings.get("answer_field") or "").strip()
+        try:
+            data = json.loads(text)
+        except ValueError:
+            data = None
+        if not isinstance(data, (dict, list)):
+            if field:
+                raise Failed(f"The answer has no field {field}, it is plain text.")
+            return word(data) if data is not None and not isinstance(data, str) else (text.splitlines() or [""])[0]
+        if isinstance(data, dict):
+            for key, value in data.items():
+                if isinstance(value, (str, int, float, bool)) and re.match(r"^[a-z][a-z0-9_]{0,39}$", str(key)) and value_name(str(key)):
+                    self.set(str(key), word(value))
+        found: object = data
+        for part in (field or "result").split("."):
+            if isinstance(found, list) and part.isdigit() and int(part) < len(found):
+                found = found[int(part)]
+            elif isinstance(found, dict) and part in found:
+                found = found[part]
+            else:
+                raise Failed(f"The answer has no field {field or 'result'}.")
+        if isinstance(found, (dict, list)):
+            raise Failed(f"The field {field or 'result'} holds more than one value.")
+        return word(found)
+
+    def ask_number(self) -> str:
+        s = self.settings
+        least, most = max(1, int(s.get("min") or 1)), min(20, max(1, int(s.get("max") or 10)))
+        wait = min(30, max(2, int(s.get("wait") or 8))) * 1000
+        sound = str(s.get("sound") or "beep")
+        chosen = self.get("CAPTAIN_STEP_PROMPT")
+        self.log.add("request", "Plays the prompt of the IVR step" if chosen else f"Plays {sound}")
+        self.ask("ANSWER")
+        check = s.get("check") or "none"
+        typed = False
+        for _ in range(min(9, max(1, int(s.get("tries") or 3)))):
+            found = re.match(r"^200 result=([0-9*]*)", self.ask(f"GET DATA {quote(chosen or sound)} {wait} {most}"))
+            number = found.group(1) if found else ""
+            self.log.add("reply", f"{len(number)} digits" if check == "list" else number or "Nothing was entered")
+            typed = typed or number != ""
+            if len(number) < least:
+                self.ask('STREAM FILE "vm-sorry" ""' if number else "NOOP")
+                continue
+            if check == "list":
+                if number in [str(c) for c in s.get("codes") or []]:
+                    return "ok"
+                self.ask('STREAM FILE "vm-incorrect" ""')
+                continue
+            self.set("number", number)
+            return self.web(str(s.get("url") or "")) if check == "web" else number
+        return "wrong" if check == "list" and typed else "nothing"
+
+    def code(self) -> None:
+        program = INTERPRETERS.get(str(self.item.get("language")))
+        if program is None or not os.path.exists(program):
+            raise Failed("This script language is not installed on the server.")
+        room = tempfile.mkdtemp(prefix="script-")
+        try:
+            path = os.path.join(room, "script")
+            with open(path, "w", encoding="utf-8", errors="replace") as f:
+                f.write(str(self.item.get("contents") or "").replace("\r\n", "\n"))
+            self.child([program, path], room)
+        finally:
+            shutil.rmtree(room, ignore_errors=True)
+
+    def child(self, argv: list[str], room: str) -> None:
+        cpu = int(self.left) + 5
+        proc = subprocess.Popen(
+            ["/usr/bin/prlimit", f"--cpu={cpu}", "--fsize=10485760", "--nofile=256", "--core=0", "--", *argv],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=room, start_new_session=True,
+            env={"PATH": "/usr/bin:/bin", "HOME": room, "TMPDIR": room, "LANG": "C.UTF-8", "PYTHONUNBUFFERED": "1", "PYTHONDONTWRITEBYTECODE": "1"},
+        )
+        errors = b""
+        try:
+            self.write(proc, env_text(self.env, "script"))
+            out = b""
+            for _ in range(MAX_COMMANDS):
+                while b"\n" not in out:
+                    chunk, more = self.listen(proc)
+                    errors = (errors + more)[-4000:]
+                    if chunk is None:
+                        break
+                    out += chunk
+                    if len(out) > MAX_LINE:
+                        raise Failed("The script wrote a line that is too long.")
+                if b"\n" not in out:
+                    break
+                raw, out = out.split(b"\n", 1)
+                line = raw.decode("utf-8", "replace").strip()
+                if line == "":
+                    continue
+                if not re.match(r"^[A-Za-z]+( |$)", line):
+                    raise Failed(f"The script wrote text that is not an AGI request: {line[:120]}")
+                self.write(proc, self.request(line) + "\n")
+            else:
+                raise Failed("The script made too many requests.")
+            started = time.monotonic()
+            try:
+                code = proc.wait(max(0.2, self.left))
+            except subprocess.TimeoutExpired as exc:
+                raise Failed("The script took too long and was stopped.") from exc
+            self.left -= time.monotonic() - started
+            try:
+                while select.select([proc.stderr], [], [], 0)[0]:
+                    chunk = os.read(proc.stderr.fileno(), 4096)
+                    if not chunk:
+                        break
+                    errors = (errors + chunk)[-4000:]
+            except OSError:
+                pass
+            if code != 0:
+                raise Failed(f"The script stopped with error {code}.")
+        finally:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+            proc.wait()
+            for pipe in (proc.stdin, proc.stdout, proc.stderr):
+                try:
+                    pipe.close()
+                except OSError:
+                    pass
+            for row in errors.decode("utf-8", "replace").strip().splitlines()[-8:]:
+                self.log.add("error", row)
+
+    @staticmethod
+    def write(proc: subprocess.Popen, text: str) -> None:
+        try:
+            proc.stdin.write(text.encode("utf-8", "replace"))
+            proc.stdin.flush()
+        except (BrokenPipeError, OSError):
+            pass  # The script ended without reading, which is allowed.
+
+    def listen(self, proc: subprocess.Popen) -> tuple[bytes | None, bytes]:
+        """Wait for the script. Only its own time counts, not the time a caller needs to answer."""
+        sources = [proc.stdout, proc.stderr] + ([self.phone] if self.phone.live else [])
+        errors = b""
+        while True:
+            started = time.monotonic()
+            ready = select.select(sources, [], [], max(0.0, min(self.left, self.end - started)))[0]
+            self.left -= time.monotonic() - started
+            if not ready:
+                raise Failed("The script took too long and was stopped.")
+            if self.phone in ready and self.phone.noticed_hangup():
+                raise HungUp("the call ended")
+            if proc.stderr in ready:
+                chunk = os.read(proc.stderr.fileno(), 4096)
+                if chunk:
+                    errors = (errors + chunk)[-4000:]
+                else:
+                    sources.remove(proc.stderr)
+            if proc.stdout in ready:
+                chunk = os.read(proc.stdout.fileno(), 4096)
+                return (chunk or None), errors
+
+    def remote(self) -> None:
+        address = urllib.parse.urlsplit(str(self.settings.get("url") or ""))
+        if address.scheme != "agi" or not address.hostname:
+            raise Failed("The address must look like agi://10.0.0.5/lookup.")
+        not_here(address.hostname)
+        started = time.monotonic()
+        try:
+            far = socket.create_connection((address.hostname, address.port or 4573), timeout=min(5.0, self.left))
+        except OSError as exc:
+            raise Failed(f"The other server could not be reached: {exc}") from exc
+        self.left -= time.monotonic() - started
+        path = address.path.lstrip("/") + (f"?{address.query}" if address.query else "")
+        with far:
+            head = {"agi_network": "yes", "agi_network_script": path}
+            far.sendall(env_text(head | self.env, address.geturl()).encode("utf-8", "replace"))
+            out = b""
+            for _ in range(MAX_COMMANDS):
+                while b"\n" not in out:
+                    started = time.monotonic()
+                    sources = [far] + ([self.phone] if self.phone.live else [])
+                    ready = select.select(sources, [], [], max(0.0, min(self.left, self.end - started)))[0]
+                    self.left -= time.monotonic() - started
+                    if not ready:
+                        raise Failed("The other server took too long.")
+                    if self.phone in ready and self.phone.noticed_hangup():
+                        raise HungUp("the call ended")
+                    if far in ready:
+                        try:
+                            chunk = far.recv(4096)
+                        except OSError as exc:
+                            raise Failed(f"The other server closed the connection: {exc}") from exc
+                        if not chunk:
+                            return
+                        out += chunk
+                        if len(out) > MAX_LINE:
+                            raise Failed("The other server sent a line that is too long.")
+                raw, out = out.split(b"\n", 1)
+                line = raw.decode("utf-8", "replace").strip()
+                if line:
+                    try:
+                        far.sendall(self.request(line).encode("utf-8", "replace") + b"\n")
+                    except OSError:
+                        return
+            raise Failed("The other server made too many requests.")
+
+
+def not_here(host: str) -> None:
+    """Say it clearly. The service itself has no way to reach this server either."""
+    try:
+        found = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise Failed(f"The name {host} is not known.") from exc
+    if found and all(ipaddress.ip_address(str(row[4][0]).split("%")[0]).is_loopback for row in found):
+        raise Failed("Addresses on this server itself are not allowed.")
+
+
+def word(value: object) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
+
+
+def read_slowly(answer, end: float) -> bytes:
+    """Read the body, but never longer than the time that is left."""
+    body = b""
+    while len(body) < MAX_REPLY:
+        if time.monotonic() > end:
+            raise TimeoutError()
+        chunk = answer.read1(8192)
+        if not chunk:
+            break
+        body += chunk
+    return body
+
+
+class WebOnly(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if urllib.parse.urlsplit(newurl).scheme not in ("http", "https"):
+            raise urllib.error.URLError("moved to an address that is not a web address")
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None and urllib.parse.urlsplit(newurl).netloc != urllib.parse.urlsplit(req.full_url).netloc:
+            # The key is for the first server only.
+            for name in list(new.headers):
+                if name.lower() not in ("user-agent", "accept"):
+                    del new.headers[name]
+        return new
+
+
+OPENER = urllib.request.OpenerDirector()
+for _handler in (urllib.request.HTTPHandler, urllib.request.HTTPSHandler, urllib.request.HTTPDefaultErrorHandler,
+                 urllib.request.HTTPErrorProcessor, WebOnly):
+    OPENER.add_handler(_handler())
+
+
+def env_text(env: dict[str, str], request: str) -> str:
+    rows = {k: v for k, v in env.items() if k.startswith("agi_")}
+    rows["agi_request"] = request
+    return "".join(f"{k}: {clean_log(v)}\n" for k, v in rows.items()) + "\n"
+
+
+def tidy(result: str) -> str:
+    """The answer as the IVR compares it: one word, spaces become _."""
+    return re.sub(r"\s+", "_", clean(result, 80))
+
+
+def perform(item: dict, phone, env: dict[str, str], log: Log) -> dict:
+    run = Run(item, phone, env, log)
+    try:
+        run.run()
+        state, reason = "ok", ""
+    except HungUp:
+        state, reason = "hangup", ""
+    except Failed as exc:
+        state, reason = "failed", str(exc)
+    except Exception as exc:  # noqa: BLE001 - one bad script must never stop the service
+        state, reason = "failed", f"The step could not run: {exc}"
+        say(f"unexpected error in {item.get('id')}: {type(exc).__name__}: {exc}")
+    result = tidy(run.result) if state == "ok" else ""
+    if not re.match(r"^[A-Za-z0-9_.+-]{0,40}$", result):
+        # The IVR drops it as well, so "Try it" and a call always agree.
+        log.add("error", f"The answer {result} has characters that cannot be used. Use letters, numbers and _.")
+        result = ""
+    if reason:
+        log.add("error", reason)
+    return {"state": state, "result": result, "reason": reason, "refused": run.refused, "ms": log.ms(), "log": log.rows}
+
+
+# ---------------------------------------------------------------- the service
+
+class Items:
+    """The scripts Sync & Apply wrote. Read again when the file changes."""
+
+    def __init__(self, path: str) -> None:
+        self.path = path
+        self.stamp: tuple | None = None
+        self.items: dict[str, dict] = {}
+        self.lock = threading.Lock()
+
+    def find(self, key: str) -> dict | None:
+        with self.lock:
+            try:
+                stat = os.stat(self.path)
+                stamp = (stat.st_mtime_ns, stat.st_ino, stat.st_size)
+                if stamp != self.stamp:
+                    with open(self.path, encoding="utf-8") as f:
+                        self.items = {str(x["id"]).lower(): x for x in json.load(f)["scripts"]}
+                    self.stamp = stamp
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                say(f"cannot read the scripts: {exc}")
+            return self.items.get(key.lower())
+
+
+class Service:
+    def __init__(self) -> None:
+        self.items = Items(LIVE_FILE)
+        self.busy = threading.BoundedSemaphore(MAX_CALLS)
+        self.runs: dict[str, collections.deque] = {}
+        self.failing: dict[str, int] = {}
+        self.lock = threading.Lock()
+
+    def call(self, conn: socket.socket) -> None:
+        with conn:
+            phone = Phone(conn)
+            try:
+                env = self.greeting(phone)
+            except HungUp:
+                return
+            key = env.get("agi_network_script", "")
+            item = self.items.find(key)
+            log = Log()
+            if item is None:
+                say(f"unknown script asked for: {key[:40]}")
+                return
+            if not self.busy.acquire(blocking=False):
+                say("too many scripts at the same time")
+                self.keep(key, {"state": "failed", "result": "", "reason": "Too many scripts were running at the same time.", "refused": 0, "ms": 0, "log": []}, env)
+                return
+            try:
+                own = {k: v for k, v in env.items() if not k.startswith("agi_network")}
+                done = perform(item, phone, own, log)
+                if done["state"] == "ok":
+                    try:
+                        phone.ask(f"SET VARIABLE RESULT {quote(done['result'])}")
+                        phone.ask("SET VARIABLE CAPTAIN_STEP_STATE ok")
+                    except HungUp:
+                        done["state"] = "hangup"
+                self.keep(key, done, env)
+            finally:
+                self.busy.release()
+
+    @staticmethod
+    def greeting(phone: Phone) -> dict[str, str]:
+        """Asterisk starts with its own list of values. Anything else, such as a web request, is not a call."""
+        env: dict[str, str] = {}
+        end = time.monotonic() + 5
+        while time.monotonic() < end and len(env) < 80:
+            line = phone.line(max(0.1, end - time.monotonic()))
+            if line == "":
+                return env
+            name, sep, value = line.partition(":")
+            if not sep or not name.startswith("agi_") or (not env and name != "agi_network"):
+                raise HungUp("not a call from Asterisk")
+            env[name.strip()] = value.strip()
+        raise HungUp("not a call from Asterisk")
+
+    def keep(self, key: str, done: dict, env: dict[str, str]) -> None:
+        key = key.lower()
+        row = done | {"at": int(time.time()), "caller": clean(env.get("agi_callerid", ""), 40)}
+        with self.lock:
+            self.runs.setdefault(key, collections.deque(maxlen=KEEP_RUNS)).appendleft(row)
+            if done["state"] != "hangup":
+                self.failing[key] = self.failing.get(key, 0) + 1 if done["state"] == "failed" else 0
+        if done["state"] == "failed":
+            say(f"script {key} failed after {done['ms']} ms: {done['reason']}")
+
+    def control(self, conn: socket.socket) -> None:
+        with conn:
+            conn.settimeout(10)
+            raw = b""
+            try:
+                while not raw.endswith(b"\n") and len(raw) < 400_000:
+                    chunk = conn.recv(65536)
+                    if not chunk:
+                        break
+                    raw += chunk
+                asked = json.loads(raw)
+                reply = self.answer(asked)
+            except (ValueError, KeyError, TypeError, OSError) as exc:
+                reply = {"ok": False, "error": f"bad request: {type(exc).__name__}"}
+            try:
+                conn.settimeout(10)
+                conn.sendall(json.dumps(reply).encode() + b"\n")
+            except OSError:
+                pass
+
+    def answer(self, asked: dict) -> dict:
+        kind = asked.get("op")
+        if kind == "health":
+            with self.lock:
+                return {"ok": True, "failing": {k: n for k, n in self.failing.items() if n > 0}}
+        if kind == "runs":
+            with self.lock:
+                return {"ok": True, "runs": list(self.runs.get(str(asked["id"]).lower(), []))}
+        if kind == "languages":
+            return {"ok": True, "languages": [name for name, path in INTERPRETERS.items() if os.path.exists(path)]}
+        if kind == "try":
+            if not self.busy.acquire(blocking=False):
+                return {"ok": False, "error": "busy"}
+            try:
+                log = Log()
+                caller, name = clean(asked.get("caller") or "", 40), clean(asked.get("caller_name") or "", 80)
+                values = {str(k): clean(v) for k, v in (asked.get("values") or {}).items() if value_name(str(k))}
+                values |= {"CALLERID(num)": caller, "CALLERID(name)": name, "CAPTAIN_TENANT_SLUG": "example"}
+                dialed = clean(asked.get("dialed") or "", 40)
+                env = {"agi_channel": "Try/it", "agi_language": "en", "agi_type": "Try", "agi_uniqueid": f"{time.time():.1f}",
+                       "agi_version": "22", "agi_callerid": caller or "unknown", "agi_calleridname": name or "unknown",
+                       "agi_dnid": dialed or "unknown", "agi_rdnis": "unknown", "agi_context": "try",
+                       "agi_extension": "run", "agi_priority": "1", "agi_enhanced": "0.0", "agi_accountcode": ""}
+                phone = Pretend(re.sub(r"[^0-9*#]", "", str(asked.get("digits") or "")), values, log)
+                done = perform(asked["item"], phone, env, log)
+                shown = {k: v for k, v in phone.values.items() if value_name(k) and k != "RESULT"}
+                return {"ok": True, "values": shown} | done
+            finally:
+                self.busy.release()
+        return {"ok": False, "error": "unknown request"}
+
+
+def say(text: str) -> None:
+    print(clean_log(text), file=sys.stderr, flush=True)
+
+
+def sockets() -> list[tuple[socket.socket, bool]]:
+    """The sockets systemd opened. True for the one of the web app."""
+    if os.environ.get("LISTEN_PID") != str(os.getpid()):
+        raise SystemExit("captain-scripts is started by captain-scripts.socket")
+    out = []
+    for fd in range(3, 3 + int(os.environ.get("LISTEN_FDS", "0"))):
+        sock = socket.socket(fileno=fd)
+        out.append((sock, sock.family == socket.AF_UNIX))
+    return out
+
+
+def main() -> int:
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    service = Service()
+    listening = {sock.fileno(): (sock, own) for sock, own in sockets()}
+    for name in ("LISTEN_PID", "LISTEN_FDS", "LISTEN_FDNAMES"):
+        os.environ.pop(name, None)
+    for sock, _own in listening.values():
+        sock.setblocking(False)
+        os.set_inheritable(sock.fileno(), False)
+    signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
+    say(f"ready on {len(listening)} sockets")
+    while True:
+        for fd in select.select(list(listening), [], [])[0]:
+            sock, own = listening[fd]
+            try:
+                conn, _peer = sock.accept()
+            except OSError:
+                continue
+            conn.setblocking(True)
+            threading.Thread(target=service.control if own else service.call, args=(conn,), daemon=True).start()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

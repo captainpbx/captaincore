@@ -1,0 +1,16 @@
+# Installed and kept up to date by captain-system-agent.
+[Unit]
+Description=CaptainPBX AGI scripts (sockets)
+Before=asterisk.service
+
+[Socket]
+ListenStream=127.0.0.1:4573
+ListenStream=/run/captain-scripts.sock
+SocketUser=captain
+SocketGroup=captain
+SocketMode=0600
+RemoveOnStop=yes
+Backlog=128
+
+[Install]
+WantedBy=sockets.target

@@ -1,0 +1,63 @@
+# Installed and kept up to date by captain-system-agent.
+# Scripts of customers run inside this service, so it sees as little of the server as possible.
+[Unit]
+Description=CaptainPBX AGI scripts
+Requires=captain-scripts.socket
+After=network.target captain-scripts.socket
+
+[Service]
+Type=simple
+User=captain-script
+Group=captain-script
+ExecStart=/usr/bin/python3 -I /usr/local/lib/captainpbx/captain-scripts
+Restart=on-failure
+RestartSec=1
+KillMode=control-group
+TimeoutStopSec=3
+
+# The scripts themselves, and nothing else of ours.
+BindReadOnlyPaths=/var/lib/captainpbx/asterisk/scripts:/run/captain-scripts-live
+InaccessiblePaths=-/var/lib/captainpbx -/etc/captainpbx -/etc/asterisk -/var/spool/asterisk -/var/lib/asterisk/astdb.sqlite3
+InaccessiblePaths=-/var/lib/mysql -/var/lib/redis -/var/log -/var/backups -/opt/captainpbx -/usr/src -/etc/ssl/private
+InaccessiblePaths=-/run/mysqld -/run/redis -/run/php -/run/captainpbx -/run/asterisk -/run/dbus -/run/systemd/private -/run/captain-scripts.sock
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateIPC=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+RemoveIPC=yes
+UMask=0077
+
+# No way back to the services of this server. Calls arrive on the socket systemd opened.
+IPAddressDeny=localhost 169.254.0.0/16
+IPAddressAllow=127.0.0.53 127.0.0.54
+
+# One bad script must not slow down the calls.
+MemoryMax=512M
+TasksMax=300
+CPUQuota=150%
+CPUWeight=20
+Nice=5
+OOMScoreAdjust=500
+
+[Install]
+WantedBy=multi-user.target

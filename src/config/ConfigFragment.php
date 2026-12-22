@@ -11,7 +11,7 @@ final readonly class ConfigFragment
         public string $contents,
         public string $module,
     ) {
-        if (!preg_match('/^[a-z0-9._-]+\.conf$/', $filename)) {
+        if (!preg_match('~^(?:[a-z0-9-]+/)?[a-z0-9._-]+\.(?:conf|json)$~', $filename)) {
             throw new \InvalidArgumentException('Invalid generated filename');
         }
         if (str_contains($contents, "\0")) {

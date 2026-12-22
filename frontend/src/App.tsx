@@ -13,6 +13,7 @@ import { ExtensionsPage } from '@modules/extensions/frontend/ExtensionsPage';
 import { AsteriskUsersPage } from '@modules/asterisk/frontend/AsteriskUsersPage';
 import { GlobalSipPage } from '@modules/asterisk/frontend/GlobalSipPage';
 import { AsteriskConfigPage } from '@modules/captainforge/frontend/AsteriskConfigPage';
+import { AgiScriptsPage, DialplanPage } from '@modules/captainforge/frontend/ItemsPage';
 import { WebrtcPage } from '@modules/webrtc/frontend/WebrtcPage';
 import { CdrPage } from '@modules/cdr/frontend/CdrPage';
 import { CdrReportsPage } from '@modules/cdr/frontend/CdrReportsPage';
@@ -885,6 +886,10 @@ function AppFrame({ onSessionKey }: { onSessionKey: (key: string) => void }) {
             <AsteriskUsersPage />
           ) : page === '/captain-forge/config' ? (
             <AsteriskConfigPage />
+          ) : page === '/captain-forge/scripts' ? (
+            <AgiScriptsPage onGo={goTo} />
+          ) : page === '/captain-forge/dialplan' ? (
+            <DialplanPage onGo={goTo} />
           ) : page === '/call-analytics' || page === '/cdr' ? (
             <CdrPage />
           ) : page === '/cdr/reports' ? (

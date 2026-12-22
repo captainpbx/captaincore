@@ -149,7 +149,7 @@ LOG_SOURCES = {
     "jobs": (["captain-jobs", "captain-scheduler.timer", "captain-scheduler"], ["/var/log/captainpbx/app.log"]),
     "events": (["captain-events"], ["/var/log/captainpbx/app.log"]),
     "db": (["mariadb"], ["/var/log/mysql/error.log", "/var/log/mysql/mariadb.log"]),
-    "voice": (["asterisk"], ["/var/log/asterisk/messages", "/var/log/asterisk/full"]),
+    "voice": (["asterisk", "captain-scripts"], ["/var/log/asterisk/messages", "/var/log/asterisk/full"]),
     "redis": (["redis-server"], ["/var/log/redis/redis-server.log"]),
     "mail": (["postfix"], ["/var/log/mail.log", "/var/log/mail.err"]),
     "agent": (["captain-system-agent"], ["/var/log/captainpbx/app.log"]),
@@ -163,6 +163,7 @@ LOG_SOURCES = {
             "captain-system-agent",
             "captain-app-init",
             "asterisk",
+            "captain-scripts",
             "mariadb",
             "redis-server",
             "postfix",
@@ -187,6 +188,7 @@ SERVICE_UNITS = frozenset(
         "captain-scheduler",
         "captain-events",
         "captain-system-agent",
+        "captain-scripts",
         "asterisk",
         "mariadb",
         "redis-server",
@@ -3408,6 +3410,7 @@ CUSTOM_INCLUDES = {
     "udptl": ("end",),
     "indications": ("general", "end"),
     "acl": ("end",),
+    "extensions": ("end",),
 }
 
 
@@ -3447,6 +3450,61 @@ def ensure_custom_includes(etc: Path, gen: Path) -> list[str]:
         os.replace(tmp, path)
         changed.append(name)
     return changed
+
+
+SCRIPTS_USER = "captain-script"
+SCRIPTS_LIVE = ASTERISK_GEN / "scripts"
+SCRIPTS_PROGRAM = Path("/usr/local/lib/captainpbx/captain-scripts")
+SYSTEMD_ETC = Path("/etc/systemd/system")
+
+
+def put_if_changed(src: Path, dest: Path, mode: int) -> bool:
+    """Copy a file of ours into the system. Returns False when it is there already."""
+    wanted = src.read_bytes()
+    if dest.is_file() and not dest.is_symlink() and dest.read_bytes() == wanted:
+        return False
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(dest.name + ".captain-new")
+    tmp.write_bytes(wanted)
+    os.chmod(tmp, mode)
+    os.replace(tmp, dest)
+    return True
+
+
+def ensure_script_service() -> str:
+    """Install or update the service that runs AGI scripts. Its files come with every update."""
+    home = Path(__file__).resolve().parent.parent
+    program = home / "bin" / "captain-scripts"
+    units = [home / "app" / "systemd" / f"captain-scripts.{kind}" for kind in ("socket", "service")]
+    if not program.is_file() or not all(u.is_file() for u in units):
+        return "missing"
+    try:
+        pwd.getpwnam(SCRIPTS_USER)
+    except KeyError:
+        code, out = run(["/usr/sbin/useradd", "--system", "--user-group", "--no-create-home", "--home-dir", "/nonexistent",
+                         "--shell", "/usr/sbin/nologin", "--comment", "CaptainPBX AGI scripts", SCRIPTS_USER])
+        if code != 0:
+            return "no user: " + out
+    if not SCRIPTS_LIVE.is_dir():
+        SCRIPTS_LIVE.mkdir(parents=True)
+        _chown_app_user(SCRIPTS_LIVE)
+    # The folder above is closed to others. The service only gets this one.
+    os.chmod(SCRIPTS_LIVE, 0o755)
+    fresh = [put_if_changed(u, SYSTEMD_ETC / u.name, 0o644) for u in units]
+    changed = put_if_changed(program, SCRIPTS_PROGRAM, 0o755)
+    if any(fresh):
+        run(["systemctl", "daemon-reload"])
+    active = run(["systemctl", "is-active", "captain-scripts.socket"])[0] == 0
+    if not active or fresh[0]:
+        run(["systemctl", "enable", "captain-scripts.socket", "captain-scripts.service"])
+        if active:
+            run(["systemctl", "stop", "captain-scripts.service", "captain-scripts.socket"])
+        code, out = run(["systemctl", "start", "captain-scripts.socket", "captain-scripts.service"])
+        return "installed" if code == 0 else "not started: " + out
+    if changed or fresh[1]:
+        run(["systemctl", "try-restart", "captain-scripts.service"])
+        return "updated"
+    return "ok"
 
 
 def prepare_check_copy(root: Path, staged: Path) -> Path:
@@ -3501,6 +3559,7 @@ def run_check_copy(root: Path, conf: Path) -> dict:
 
     booted = False
     endpoints: list[str] = []
+    applications: list[str] = []
     try:
         deadline = time.monotonic() + 20
         sock = root / "run" / "asterisk.ctl"
@@ -3514,6 +3573,11 @@ def run_check_copy(root: Path, conf: Path) -> dict:
                 found = re.match(r"^\s*Endpoint:\s+([^\s<][^\s/]*)", line)
                 if found:
                     endpoints.append(found.group(1))
+            # Asterisk only notices an unknown application during a call, and then drops the call.
+            for line in cli("core show applications", 10).splitlines():
+                found = re.match(r"^\s+([A-Za-z0-9_]+): ", line)
+                if found:
+                    applications.append(found.group(1))
             cli("core stop now", 5)
     finally:
         try:
@@ -3529,7 +3593,8 @@ def run_check_copy(root: Path, conf: Path) -> dict:
             if hit:
                 text = hit.group(3).replace(str(root) + "/gen/", "").replace(str(root) + "/etc/", "").replace(str(root), "")
                 messages.append((hit.group(1), hit.group(2), text))
-    return {"booted": booted, "endpoints": sorted(set(endpoints)), "messages": messages}
+    return {"booted": booted, "endpoints": sorted(set(endpoints)), "messages": messages,
+            "applications": applications}
 
 
 def handle_asterisk_custom_check(req_id: str) -> dict:
@@ -3575,6 +3640,7 @@ def handle_asterisk_custom_check(req_id: str) -> dict:
         "errors": fresh["ERROR"][:30],
         "warnings": fresh["WARNING"][:30],
         "phones": len(after["endpoints"]),
+        "applications": after["applications"],
         "includes_added": added,
     }
 
@@ -4275,6 +4341,12 @@ def serve() -> int:
                 log("own settings include lines added: " + ", ".join(added))
         except OSError as exc:
             log(f"own settings include lines failed: {exc}")
+        try:
+            state = ensure_script_service()
+            if state != "ok":
+                log("AGI script service: " + state)
+        except OSError as exc:
+            log(f"AGI script service failed: {exc}")
     log(f"listening on {path} dry_run={int(DRY_RUN)}")
     while True:
         conn, _ = sock.accept()

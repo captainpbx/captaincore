@@ -96,6 +96,7 @@ return static function (ContainerConfigurator $container): void {
         'security/identity/IdentityProvider.php',
         'security/identity/UnimplementedIdentityProvider.php',
         'config/ConfigFragment.php',
+        'dialplan/CallStep.php',
         'dialplan/DialplanFragment.php',
         'destination/DestinationCategoryProvider.php',
         'destination/DestinationRef.php',

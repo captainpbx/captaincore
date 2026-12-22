@@ -64,6 +64,14 @@ final class StackServiceCatalog
                 'aliases' => ['captain-agent-bridge', 'voice-agent'],
             ],
             [
+                'id' => 'scripts',
+                'unit' => 'captain-scripts',
+                'label' => 'AGI scripts',
+                'group' => 'voice',
+                'log_source' => 'voice',
+                'aliases' => ['captain-scripts', 'agi'],
+            ],
+            [
                 'id' => 'system-agent',
                 'unit' => 'captain-system-agent',
                 'label' => 'System agent',

@@ -388,6 +388,15 @@ services:
     CaptainPbx\CaptainCore\Security\PasswordAuthenticator:
         alias: CaptainPbx\Modules\Auth\Service\AuthService
 
+    CaptainPbx\CaptainCore\Security\PasswordConfirmation:
+        alias: CaptainPbx\Modules\Auth\Service\AuthService
+
+    CaptainPbx\CaptainCore\Dialplan\CallStepDirectory:
+        alias: CaptainPbx\Modules\CaptainForge\Dialplan\ForgeCallSteps
+
+    CaptainPbx\Modules\CaptainForge\Service\ScriptRunner:
+        alias: CaptainPbx\Modules\CaptainForge\Service\SocketScriptRunner
+
     CaptainPbx\CaptainCore\Telephony\CallRecordScope:
         alias: CaptainPbx\Modules\CDR\Service\OwnCallRecordScope
 
