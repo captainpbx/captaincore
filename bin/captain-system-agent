@@ -26,6 +26,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -3469,6 +3470,19 @@ def ensure_custom_includes(etc: Path, gen: Path) -> list[str]:
     return changed
 
 
+def reload_after_include_fix() -> bool:
+    """Let a running Asterisk read the corrected files.
+
+    An older start script writes its own files at every boot, so Asterisk can read
+    them before they are corrected. When it does not answer, it has not read them yet.
+    """
+    code, _out = run([ASTERISK_BIN, "-rx", "core waitfullybooted"], timeout=120)
+    if code != 0:
+        return False
+    code, _out = run([ASTERISK_BIN, "-rx", "core reload"], timeout=60)
+    return code == 0
+
+
 SCRIPTS_USER = "captain-script"
 SCRIPTS_LIVE = ASTERISK_GEN / "scripts"
 SCRIPTS_PROGRAM = Path("/usr/local/lib/captainpbx/captain-scripts")
@@ -4356,6 +4370,7 @@ def serve() -> int:
             added = ensure_custom_includes(ASTERISK_ETC, ASTERISK_GEN)
             if added:
                 log("own settings include lines added: " + ", ".join(added))
+                threading.Thread(target=reload_after_include_fix, daemon=True).start()
         except OSError as exc:
             log(f"own settings include lines failed: {exc}")
         try:

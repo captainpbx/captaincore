@@ -39,6 +39,13 @@ with tempfile.TemporaryDirectory() as root:
     lines = (etc / "rtp.conf").read_text().splitlines()
     assert lines == ["[general]", '#tryinclude "/gen/rtp_custom_general.conf"', ours, "rtpstart=10000", "rtpend=20000", "strictrtp=yes"], lines
     assert ns["ensure_custom_includes"](etc, gen) == []
+# A running Asterisk reads the corrected files. One that does not answer is left alone.
+asked = []
+ns["run"] = lambda cmd, **_kw: (asked.append(cmd[-1]) or 0, "")
+assert ns["reload_after_include_fix"]() is True and asked == ["core waitfullybooted", "core reload"], asked
+asked.clear()
+ns["run"] = lambda cmd, **_kw: (asked.append(cmd[-1]) or 1, "")
+assert ns["reload_after_include_fix"]() is False and asked == ["core waitfullybooted"], asked
 print("ok")
 PY;
         $proc = proc_open(['/usr/bin/python3', '-c', $script, $agent], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
