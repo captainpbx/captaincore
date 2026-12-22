@@ -141,4 +141,12 @@ PY);
         self::assertSame(0, proc_close($proc), (string) $err);
         self::assertStringEndsWith("ok\n", (string) $out);
     }
+
+    public function testAForbiddenSystemCallDoesNotEndTheScript(): void
+    {
+        $unit = (string) file_get_contents(dirname(__DIR__, 2) . '/app/systemd/captain-scripts.service');
+        // Without this line every Node.js script is killed when it starts.
+        self::assertStringContainsString("\nSystemCallErrorNumber=EPERM\n", $unit);
+        self::assertStringContainsString("\nSystemCallFilter=~@privileged\n", $unit);
+    }
 }

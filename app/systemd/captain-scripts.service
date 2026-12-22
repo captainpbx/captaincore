@@ -44,6 +44,8 @@ AmbientCapabilities=
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallFilter=~@privileged
+# Say no instead of ending the script. Node.js asks for a memory feature at start and goes on without it.
+SystemCallErrorNumber=EPERM
 RemoveIPC=yes
 UMask=0077
 
